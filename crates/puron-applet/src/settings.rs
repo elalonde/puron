@@ -18,8 +18,8 @@
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{
-    self, button, column, container, divider, dropdown, icon, row, scrollable, settings, text,
-    text_input, toggler, tooltip, Id, Space,
+    button, column, container, divider, dropdown, icon, row, scrollable, settings, text,
+    text_input, toggler, tooltip, Id,
 };
 use puron_config::Value;
 use puron_core::rows::{drive_chip, Provider};
@@ -30,7 +30,7 @@ use puron_engine::engine::Snapshot;
 
 use crate::about::{self, Package, Source, BACK_ICON};
 use crate::look::{self, Role, TextStyle};
-use crate::popup::{menu_button, padded, Event, Reply, PAGE_SIDE_PADDING};
+use crate::popup::{padded, Event, Reply, PAGE_SIDE_PADDING};
 
 /// The icon name of the number field's − button.
 pub const MINUS_ICON: &str = "list-remove-symbolic";
@@ -261,10 +261,12 @@ const SECTIONS: [(usize, usize); 5] = [(1, 10), (11, 12), (13, 13), (14, 16), (1
 /// `SECTIONS`: a monitor for the display options, a chip for the generic
 /// providers, a graphics card, a hard disk, and a thermometer for the
 /// shown sensors. Four are icons that Puron already uses for its device
-/// kinds; the monitor comes from the COSMIC icon theme.
+/// kinds; the monitor comes from the COSMIC icon theme. The generic
+/// providers take the CPU's color, the accent, as the display options do;
+/// their icons tell the two apart.
 pub const SECTION_LOOKS: [(&str, Role); 5] = [
     ("video-display-symbolic", Role::Accent),
-    ("puron-cpu-temperature-symbolic", Role::Orange),
+    ("puron-cpu-temperature-symbolic", Role::Accent),
     ("puron-gpu-temperature-symbolic", Role::Purple),
     ("drive-harddisk-system-symbolic", Role::Indigo),
     ("puron-temperature-symbolic", Role::Green),
@@ -375,9 +377,9 @@ fn tooltip_of(item: usize) -> Option<(&'static str, String)> {
 }
 
 /// The entry texts of a text size list, in the order of `TextSize::ALL`.
-/// The match value has its own text in each list, `match_text`; a fixed
-/// size is its number joined to the translated unit, so the number itself
-/// is never looked up in the catalog.
+/// `TextSize::MatchPanel` has its own text in each list, `match_text`; a
+/// fixed size is its number joined to the translated unit, so the number
+/// itself is never looked up in the catalog.
 fn text_size_items(match_text: String) -> Vec<String> {
     let px = fl!("suffix-px");
     TextSize::ALL
@@ -703,10 +705,12 @@ pub fn clicked(_plan: &Plan, clicked: Clicked) -> Reply {
 /// `item-<N>` (N is the item number, from 1), `control-<N>`, `section-<N>`,
 /// `minus` and `plus` are containers with no padding around the item row,
 /// its control, the section and the number field's two buttons, so they
-/// add nothing to the layout. `back` holds "Back" and `back-icon` its
-/// icon, `separator` the line under it, `content` everything below that
-/// line, `scroll` is the scroll area, `input` the number field's text
-/// input and `notice` the line that reports a failed store.
+/// add nothing to the layout. `back` is the button "Back", `back-icon` its
+/// icon and `back-text` its text, `separator` the line under it, `content`
+/// everything below that line, `scroll` is the scroll area, `input` the
+/// number field's text input and `notice` the line that reports a failed
+/// store. `card-<S>` is the card of section S, and `card-<S>-divider-<K>`
+/// the line under its K-th item.
 pub fn id(name: impl Into<String>) -> Id {
     Id::new(name.into())
 }
@@ -785,8 +789,9 @@ fn control<'a>(n: usize, c: &'a Kind) -> cosmic::Element<'a, Clicked> {
 /// and 24, so that the labels line up with the texts in the About page's
 /// cards.
 const ITEM_PADDING: [f32; 2] = [6.0, 14.0];
-/// The side in px of the dot in front of a state line.
-pub const DOT: f32 = 6.0;
+/// Where the divider between two items starts, in px from the card's left
+/// edge: at the labels.
+const ITEM_DIVIDER_INSET: f32 = 14.0;
 
 /// Section `s`'s heading (counted from 1): its tile, then its text, as the
 /// section headings of the temperatures are drawn. The tile is
@@ -818,20 +823,11 @@ fn heading_block<'a>(s: usize, sec: &'a Section) -> cosmic::Element<'a, Clicked>
 /// long label or state text wraps instead of squeezing the switch.
 fn label_block<'a>(n: usize, label: &'a str, state: &StateLine) -> cosmic::Element<'a, Clicked> {
     let role = state.role;
-    let dot = container(
-        Space::new()
-            .width(Length::Fixed(DOT))
-            .height(Length::Fixed(DOT)),
-    )
-    .id(id(format!("dot-{n}")))
-    .class(cosmic::theme::Container::custom(move |t| {
-        look::dot(role, t)
-    }));
     let line = row::with_children(vec![
-        dot.into(),
+        look::state_dot(role, id(format!("dot-{n}"))),
         look::styled(state.text.clone(), TextStyle::Caption, role),
     ])
-    .spacing(6)
+    .spacing(look::DOT_GAP)
     .align_y(Alignment::Center);
     container(
         column::with_children(vec![
@@ -845,13 +841,15 @@ fn label_block<'a>(n: usize, label: &'a str, state: &StateLine) -> cosmic::Eleme
     .into()
 }
 
-/// The page's content, drawn from `plan`: "Back" and the separator, as
-/// wide as the popup like the temperatures' entries, then the notice and
-/// the sections in one column between the two side paddings, all inside
-/// one scroll area so that "Back" scrolls with the page. Each section is
-/// its heading block above a card that holds its items, each a settings
-/// item row; a label too long for its row wraps. libcosmic's switches
-/// already take the theme's accent color when on.
+/// The page's content, drawn from `plan`: "Back", a small rounded button
+/// at the left, and the separator, as wide as the popup like the
+/// temperatures' entries, then the notice and the sections in one column
+/// between the two side paddings, all inside one scroll area so that
+/// "Back" scrolls with the page. Each section is its heading block above
+/// a card that holds its items, each a settings item row, with a thin
+/// divider between two items that starts at the labels; a label too long
+/// for its row wraps. libcosmic's switches already take the theme's accent
+/// color when on.
 pub fn view<'a>(plan: &'a Plan) -> cosmic::Element<'a, Clicked> {
     let mut n = 0;
     let mut s = 0;
@@ -868,12 +866,12 @@ pub fn view<'a>(plan: &'a Plan) -> cosmic::Element<'a, Clicked> {
                     container(icon::from_name(*name).size(16).symbolic(true).icon())
                         .id(id("back-icon"))
                         .into(),
-                    text(t.as_str()).into(),
+                    container(text::body(t.as_str())).id(id("back-text")).into(),
                 ])
                 .spacing(8)
                 .align_y(Alignment::Center);
-                let back = menu_button(parts).on_press(Clicked::Back);
-                children.push(container(back).id(id("back")).width(Length::Fill).into());
+                let back = look::back_button(parts).on_press(Clicked::Back);
+                children.push(padded(container(back).id(id("back"))).into());
             }
             Entry::Separator => children.push(
                 container(padded(divider::horizontal::default()))
@@ -910,12 +908,16 @@ pub fn view<'a>(plan: &'a Plan) -> cosmic::Element<'a, Clicked> {
                         None => item,
                     }
                 });
-                let card = items
-                    .fold(
-                        widget::list_column().list_item_padding(ITEM_PADDING),
-                        |col, item| col.add(item),
-                    )
-                    .into_element();
+                let rows = items
+                    .map(|item| {
+                        look::card_row(item)
+                            .padding(ITEM_PADDING)
+                            .width(Length::Fill)
+                            .into()
+                    })
+                    .collect();
+                let card =
+                    look::divided_card(rows, ITEM_DIVIDER_INSET, &format!("card-{s}"), 0.0, 0.0);
                 // The layout of libcosmic's settings section, the header
                 // 8 px above the card, built here so that the card has an
                 // ID of its own.

@@ -6,10 +6,10 @@
 
 use cosmic::iced::advanced::layout::Limits;
 use cosmic::iced::advanced::text::{self as advanced_text, Paragraph as _};
-use cosmic::iced::alignment::Vertical;
+use cosmic::iced::alignment::{Horizontal, Vertical};
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Length, Padding, Pixels, Size};
-use cosmic::widget::{self, button, column, container, divider, row, scrollable, text, Id, Space};
+use cosmic::widget::{button, column, container, divider, row, scrollable, text, Id, Space};
 use puron_core::menu::{
     Entry, Heading, Heat, IconKind, Item, LineWord, Menu, MessageKind, Section,
 };
@@ -41,13 +41,28 @@ pub const LINE_PADDING_LEFT: f32 = 8.0;
 /// The space in px between a line's value and its card's right edge.
 pub const LINE_PADDING_RIGHT: f32 = 14.0;
 /// The space in px above and below a line inside its card. libcosmic's
-/// list column gives each item a row at least 32 px high, so a line is
+/// list column makes each of its rows at least 32 px high, and
+/// `look::card_row` builds the rows of a card the same way, so a line is
 /// at least `LINE_MIN_HEIGHT` high.
 const LINE_PADDING_VERTICAL: f32 = 1.0;
 /// The least height in px of a line in its card.
 pub const LINE_MIN_HEIGHT: f32 = 34.0;
 /// The space in px below each card, before the next entry.
 const CARD_GAP: f32 = 8.0;
+/// The height in px of a device heading, whose icon and name sit on its
+/// vertical center.
+pub const DEVICE_HEADING_HEIGHT: f32 = 30.0;
+/// The height in px of the space that parts two sections, where a line
+/// parted them up to version 1.7.
+pub const SECTION_GAP: f32 = 18.0;
+/// The height in px of the two buttons "Settings" and "About" at the foot
+/// of the popup.
+pub const FOOT_HEIGHT: f32 = 36.0;
+/// The space in px between the two buttons of the foot.
+pub const FOOT_GAP: f32 = 8.0;
+/// The space in px at the left and right of the content of a button of
+/// the foot, where a text too long for the button is cut.
+const FOOT_PADDING_X: f32 = 12.0;
 /// The icon in front of the entry "Settings": a gear.
 pub const SETTINGS_ICON: &str = "preferences-system-symbolic";
 /// The icon in front of the entry "About": an "i" in a circle.
@@ -104,8 +119,12 @@ pub struct Line {
     /// the missing-value text instead.
     pub value: String,
     /// The color role of the value: the theme's warning color for a
-    /// temperature that runs warm, its red for one that runs hot.
+    /// temperature that runs warm, its red for one that runs hot, and grey
+    /// for a value that is missing.
     pub value_role: Role,
+    /// Whether the value is drawn on a chip, a faint background in its
+    /// color: only a value that runs warm or hot has one.
+    pub chip: bool,
     /// The card that holds the line, counted from 1 in plan order. The
     /// lines of one device, or of one fan, voltage or power section, share
     /// a card.
@@ -123,14 +142,18 @@ pub enum Drawn {
         role: Role,
     },
     /// A device heading, such as a drive's name or "CPU", with the icon of
-    /// its kind of device in that kind's color. A click does nothing.
+    /// its kind of device in that kind's color, and the name in the color
+    /// of `name_role`. A click does nothing.
     Device {
         text: String,
         icon: &'static str,
         role: Role,
+        name_role: Role,
     },
     Line(Line),
-    Separator,
+    /// The space or the line that parts two parts of the popup. A click
+    /// does nothing.
+    Separator(SeparatorLook),
     /// The message shown when there are no readings, which tells the user
     /// what to do. A click on it opens the homepage.
     Message {
@@ -149,6 +172,16 @@ pub enum Drawn {
         icon: &'static str,
         role: Role,
     },
+}
+
+/// How a separator is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeparatorLook {
+    /// An empty space `SECTION_GAP` high, between two sections.
+    Space,
+    /// A thin line, for the last separator, the one above "Settings" and
+    /// "About": the one line of the page.
+    Rule,
 }
 
 /// Everything the popup draws, as plain data. `view` builds the widgets
@@ -241,7 +274,7 @@ pub fn clicked(plan: &Plan, clicked: Clicked) -> Reply {
 pub fn click(entry: &Drawn) -> Reply {
     let (event, close) = match entry {
         Drawn::Line(l) => (Some(Event::PinClick(l.identity.clone())), false),
-        Drawn::Section { .. } | Drawn::Device { .. } | Drawn::Separator => (None, false),
+        Drawn::Section { .. } | Drawn::Device { .. } | Drawn::Separator(_) => (None, false),
         Drawn::Message { .. } => (Some(Event::HomepageLink), true),
         Drawn::HomepageLink { .. } => (Some(Event::About), false),
         Drawn::SettingsLink { .. } => (Some(Event::Settings), false),
@@ -257,7 +290,7 @@ pub fn plan(menu: &Menu, pinned: &[String], icon_size: u16) -> Plan {
     // device heading, a section heading or nothing.
     let mut cards = 0;
     let mut in_card = false;
-    let entries = menu
+    let mut entries: Vec<Drawn> = menu
         .entries
         .iter()
         .map(|entry| {
@@ -269,6 +302,15 @@ pub fn plan(menu: &Menu, pinned: &[String], icon_size: u16) -> Plan {
             drawn(entry, pinned, cards)
         })
         .collect();
+    // The last separator, the one above "Settings" and "About", is the one
+    // line of the page; every other parts two sections by space alone.
+    if let Some(Drawn::Separator(look)) = entries
+        .iter_mut()
+        .rev()
+        .find(|e| matches!(e, Drawn::Separator(_)))
+    {
+        *look = SeparatorLook::Rule;
+    }
     Plan {
         entries,
         check_role: Role::Accent,
@@ -289,9 +331,10 @@ fn drawn(entry: &Entry, pinned: &[String], card: usize) -> Drawn {
             text: heading_text(heading),
             icon: icon_name(*kind),
             role: kind_role(*kind),
+            name_role: Role::Muted,
         },
         Entry::Line(item) => Drawn::Line(line_of(item, pinned, card)),
-        Entry::Separator => Drawn::Separator,
+        Entry::Separator => Drawn::Separator(SeparatorLook::Space),
         Entry::Message { kind, .. } => Drawn::Message {
             text: match kind {
                 MessageKind::SensorsDetect => fl!("message-detect"),
@@ -311,11 +354,13 @@ fn drawn(entry: &Entry, pinned: &[String], card: usize) -> Drawn {
     }
 }
 
-/// The color of a section's tile. Voltage and power share the lightning
-/// icon, so their tiles differ in color.
+/// The color of a section's tile. Temperature takes the color of the CPU
+/// that it holds, and so shares the accent with Fan; their icons tell them
+/// apart. Voltage and power share the lightning icon, so their tiles
+/// differ in color.
 fn section_role(section: Section) -> Role {
     match section {
-        Section::Temperature => Role::Orange,
+        Section::Temperature => Role::Accent,
         Section::Fan => Role::Accent,
         Section::Voltage => Role::Green,
         Section::Power => Role::Purple,
@@ -324,13 +369,13 @@ fn section_role(section: Section) -> Role {
 
 /// The color of the icon of a device of kind `kind`. The CPU, the GPU and
 /// the drive have the colors of the Settings sections that show the same
-/// icons; the two network cards share a green and the memory module the
+/// icons, the CPU the user's accent; the two network cards share a green and the memory module the
 /// drive's indigo, and are told apart by their icons. A device that Puron
 /// does not tell apart is grey. A device heading never has the kind of a
 /// fan, a voltage or a power reading, which have no heading.
 fn kind_role(kind: IconKind) -> Role {
     match kind {
-        IconKind::CpuTemperature => Role::Orange,
+        IconKind::CpuTemperature => Role::Accent,
         IconKind::GpuTemperature => Role::Purple,
         IconKind::DriveTemperature | IconKind::MemoryTemperature => Role::Indigo,
         IconKind::WifiTemperature | IconKind::WiredNetworkTemperature => Role::Green,
@@ -347,6 +392,23 @@ fn heat_role(heat: Heat) -> Role {
         Heat::Warm => Role::Warning,
         Heat::Hot => Role::Destructive,
     }
+}
+
+/// The color of the value of `item`: grey for a missing value, whatever
+/// the class of the line, else the color of its heat. The line of a pin
+/// that waits for lm-sensors keeps the normal color for its warning sign.
+fn value_role(item: &Item) -> Role {
+    if item.value.is_none() && item.word != Some(LineWord::Waiting) {
+        Role::Muted
+    } else {
+        heat_role(item.heat)
+    }
+}
+
+/// Whether a value in `role` is drawn on a chip: only one that runs warm
+/// or hot.
+fn on_chip(role: Role) -> bool {
+    matches!(role, Role::Warning | Role::Destructive)
 }
 
 /// A line's text before it is shortened: the reading's name, then the word
@@ -389,7 +451,8 @@ fn line_of(item: &Item, pinned: &[String], card: usize) -> Line {
         } else {
             i18n::value_text(item.value.as_ref())
         },
-        value_role: heat_role(item.heat),
+        value_role: value_role(item),
+        chip: on_chip(value_role(item)),
         card,
     }
 }
@@ -426,10 +489,13 @@ pub fn width(menu: &Menu, icon_size: u16) -> f32 {
 /// The computation of [`width`], with the entry's horizontal padding and
 /// the text measure as parameters. A line counts its padding in the card
 /// at both sides, check slot, name, gap and value (at least
-/// [`VALUE_ROOM`]); a section heading its tile, gap and text; a device
-/// heading its indent, icon, gap and text. Separators, the message and the
-/// links do not count. Nothing depends on `icon_size` any more, since a
-/// section's icon has a fixed size in its tile.
+/// [`VALUE_ROOM`]; a value on a chip with the chip's padding at both
+/// sides); a section heading its tile, gap and text; a device heading its
+/// indent, icon, gap and text, measured at the size of a line's text,
+/// which is larger than the name's own, so the width is enough. The
+/// separators, the message and the two buttons of the foot do not count.
+/// Nothing depends on `icon_size` any more, since a section's icon has a
+/// fixed size in its tile.
 pub fn fit_width(menu: &Menu, icon_size: u16, padding: f32, measure: &dyn Fn(&str) -> f32) -> f32 {
     let widest = plan(menu, &[], icon_size)
         .entries
@@ -440,7 +506,7 @@ pub fn fit_width(menu: &Menu, icon_size: u16, padding: f32, measure: &dyn Fn(&st
                     + CHECK_SLOT
                     + measure(&l.text)
                     + NAME_GAP
-                    + measure(&l.value).max(VALUE_ROOM)
+                    + (measure(&l.value) + chip_padding(l)).max(VALUE_ROOM)
                     + LINE_PADDING_RIGHT
             }
             Drawn::Section { text, .. } => look::TILE + look::TILE_GAP + measure(text),
@@ -451,6 +517,16 @@ pub fn fit_width(menu: &Menu, icon_size: u16, padding: f32, measure: &dyn Fn(&st
         })
         .fold(0.0, f32::max);
     (padding + widest).clamp(WIDTH, MAX_WIDTH)
+}
+
+/// The width in px that the chip of `line` adds to its value's text: its
+/// padding at both sides, or nothing for a value with no chip.
+fn chip_padding(line: &Line) -> f32 {
+    if line.chip {
+        2.0 * look::CHIP_PADDING_X
+    } else {
+        0.0
+    }
 }
 
 /// The width in px of `content` on one line, in the default font at
@@ -489,17 +565,25 @@ pub fn entry_id(index: usize) -> Id {
 }
 
 /// The widget ID of one part of the drawn entry at `index`. A line's parts
-/// are `check`, `mark`, `name` and `value`; a section heading's are
+/// are `check`, `mark`, `name` and `value`, and for a value on a chip
+/// `value` is the chip and `value-text` its text; a section heading's are
 /// `tile`, `icon` (the icon in the tile) and `heading`; a device heading's
-/// `icon` and `name`; the icon and the text of "Settings" and "About"
-/// `icon` and `name`.
+/// `icon` and `name`; the line of the last separator `rule`; the icon and
+/// the text of "Settings" and "About" `icon` and `name`.
 pub fn element_id(index: usize, element: &str) -> Id {
     Id::new(format!("e{index}.{element}"))
 }
 
-/// The widget ID of the card with number `card` (`Line::card`).
+/// The name of the card with number `card` (`Line::card`), which is its
+/// widget ID; its dividers are named after it.
+fn card_name(card: usize) -> String {
+    format!("card-{card}")
+}
+
+/// The widget ID of the card with number `card` (`Line::card`). The
+/// divider under its `k`-th line has the ID `card-<card>-divider-<k>`.
 pub fn card_id(card: usize) -> Id {
-    Id::new(format!("card-{card}"))
+    Id::new(card_name(card))
 }
 
 /// The padding of one entry of a popup page: `PAGE_SIDE_PADDING` at the
@@ -539,20 +623,24 @@ pub fn padded<'a, M: 'a>(
 }
 
 /// One drawn entry of the temperatures before the lines are put in their
-/// cards: a line as an item of a list column, with its card number, or
-/// any other entry as a whole widget.
+/// cards and the two buttons of the foot in their row: a line's content
+/// with its card number and the message of a click on it, a button of the
+/// foot, or any other entry as a whole widget.
 enum Part<'a> {
-    Line(usize, widget::list::ListButton<'a, Clicked>),
+    Line(usize, cosmic::Element<'a, Clicked>, Clicked),
+    Foot(cosmic::Element<'a, Clicked>),
     Entry(cosmic::Element<'a, Clicked>),
 }
 
-/// The card of the lines `items`: libcosmic's list column, as a Settings
-/// section's card, with a divider between two lines. It lies between the
+/// The card of the lines `items`, each a line's content with the message
+/// of a click on it, as a Settings section's card: each line a list item
+/// button whose hover fills the line inside the card, and between two
+/// lines a divider that starts where the names start. It lies between the
 /// page's side paddings, so it starts at the section heading's left edge,
 /// with some space below it.
 fn card<'a>(
     number: usize,
-    items: Vec<widget::list::ListButton<'a, Clicked>>,
+    items: Vec<(cosmic::Element<'a, Clicked>, Clicked)>,
 ) -> cosmic::Element<'a, Clicked> {
     let padding = Padding {
         top: LINE_PADDING_VERTICAL,
@@ -560,12 +648,28 @@ fn card<'a>(
         left: LINE_PADDING_LEFT,
         right: LINE_PADDING_RIGHT,
     };
-    let column = items.into_iter().fold(
-        widget::list_column().list_item_padding(padding),
-        |col, item| col.add(item),
+    let last = items.len().saturating_sub(1);
+    let rows = items
+        .into_iter()
+        .enumerate()
+        .map(|(k, (content, message))| {
+            button::custom(look::card_row(content))
+                .padding(padding)
+                .width(Length::Fill)
+                .on_press(message)
+                .class(look::list_item(k == 0, k == last))
+                .into()
+        })
+        .collect();
+    let lines = look::divided_card(
+        rows,
+        LINE_PADDING_LEFT + CHECK_SLOT,
+        &card_name(number),
+        0.0,
+        0.0,
     );
     let side = f32::from(PAGE_SIDE_PADDING);
-    container(container(column.into_element()).id(card_id(number)))
+    container(lines.id(card_id(number)))
         .padding(Padding {
             top: 0.0,
             bottom: CARD_GAP,
@@ -576,19 +680,91 @@ fn card<'a>(
         .into()
 }
 
+/// The value of the line at `index`, with the ID `value`. A value that
+/// runs warm or hot sits on a chip in its color, its text semibold, so
+/// that its state shows by shape as well as by color; the chip then has
+/// the ID `value` and its text `value-text`.
+fn value_view<'a>(index: usize, l: &Line) -> cosmic::Element<'a, Clicked> {
+    if !l.chip {
+        return container(look::plain(l.value.clone(), l.value_role))
+            .id(element_id(index, "value"))
+            .into();
+    }
+    let role = l.value_role;
+    let t = text(l.value.clone())
+        .font(cosmic::font::semibold())
+        .wrapping(Wrapping::None);
+    container(container(look::in_role(t, role)).id(element_id(index, "value-text")))
+        .id(element_id(index, "value"))
+        .padding([look::CHIP_PADDING_Y, look::CHIP_PADDING_X])
+        .class(cosmic::theme::Container::custom(move |theme| {
+            look::chip(role, theme)
+        }))
+        .into()
+}
+
+/// The button of "Settings" or "About" at the foot of the popup: a pill
+/// button `FOOT_HEIGHT` high that takes its share of the row's width, with
+/// the icon and the text centered in it as one group. The text stays on
+/// one line and is cut at the button's content edge if a translation is
+/// too long for it.
+fn foot_button<'a>(
+    index: usize,
+    t: &str,
+    icon: &'static str,
+    role: Role,
+    message: Clicked,
+) -> cosmic::Element<'a, Clicked> {
+    let parts = row::with_children(vec![
+        container(look::tinted_icon(icon, LINK_ICON, role))
+            .id(element_id(index, "icon"))
+            .into(),
+        container(text(t.to_string()).wrapping(Wrapping::None))
+            .id(element_id(index, "name"))
+            .into(),
+    ])
+    .spacing(LINK_GAP)
+    .align_y(Alignment::Center);
+    let content = container(parts)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
+        .clip(true);
+    let pressed = button::custom(content)
+        .class(look::pill_button())
+        .padding([0.0, FOOT_PADDING_X])
+        .width(Length::Fill)
+        .height(Length::Fixed(FOOT_HEIGHT))
+        .on_press(message);
+    container(pressed)
+        .id(entry_id(index))
+        .width(Length::Fill)
+        .into()
+}
+
+/// The two buttons of the foot side by side, in plan order, `FOOT_GAP`
+/// apart, with the padding of every entry.
+fn foot<'a>(buttons: Vec<cosmic::Element<'a, Clicked>>) -> cosmic::Element<'a, Clicked> {
+    padded(row::with_children(buttons).spacing(FOOT_GAP)).into()
+}
+
 /// The popup's content, built from the plan alone with libcosmic's applet
 /// and list widgets, so that it looks like COSMIC's own popups and like
 /// the Settings page. Every entry has `PAGE_SIDE_PADDING` at its left and
-/// right. The lines of each card are the items of one list column (see
-/// `card`), whose hover fills the item inside the card.
+/// right. The lines of each card are its list item buttons (see `card`),
+/// whose hover fills the line inside the card. A separator between two
+/// sections is space; the last one, a line, stands above "Settings" and
+/// "About", which are two buttons side by side.
 ///
 /// Each drawn entry sits in a container with the ID `entry_id(index)`; for
-/// a line it is the line's content inside the item's padding. Inside it,
-/// the parts have the IDs of `element_id` (`mark` only when the line is
-/// pinned), and each card has `card_id`; an ID on a text is on the text's
-/// own rectangle. A name stays on one line: when it is wider than its
-/// space it is clipped there and never covers the value. Content taller
-/// than the popup scrolls.
+/// a line it is the line's content inside the item's padding, for a
+/// device heading the whole heading, and for "Settings" and "About" their
+/// buttons. Inside it, the parts have the IDs of `element_id` (`mark`
+/// only when the line is pinned), and each card has `card_id`; an ID on a
+/// text is on the text's own rectangle. A name stays on one line: when it
+/// is wider than its space it is clipped there and never covers the
+/// value. Content taller than the popup scrolls.
 pub fn view<'a>(plan: &Plan) -> cosmic::Element<'a, Clicked> {
     let mark_side = f32::from(CHECK_MARK_SIZE);
     let parts: Vec<Part<'a>> = plan
@@ -625,22 +801,19 @@ pub fn view<'a>(plan: &Plan) -> cosmic::Element<'a, Clicked> {
                         .width(Length::Fill)
                         .clip(true)
                         .into(),
-                        container(look::plain(l.value.clone(), l.value_role))
-                            .id(element_id(i, "value"))
-                            .into(),
+                        value_view(i, l),
                     ])
                     .align_y(Alignment::Center);
-                    // The content fills the item's row, which the list
-                    // column makes at least 32 px high, so the line's
-                    // rectangle is the whole of the item inside its padding.
+                    // The content fills the item's row, which
+                    // `look::card_row` makes at least 32 px high, so the
+                    // line's rectangle is the whole of the item inside its
+                    // padding.
                     let content = container(content)
                         .id(entry_id(i))
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .align_y(Vertical::Center);
-                    let item =
-                        widget::list::button(content).on_press(Clicked::Line(l.identity.clone()));
-                    Part::Line(l.card, item)
+                    Part::Line(l.card, content.into(), Clicked::Line(l.identity.clone()))
                 }
                 Drawn::Section {
                     icon,
@@ -663,27 +836,49 @@ pub fn view<'a>(plan: &Plan) -> cosmic::Element<'a, Clicked> {
                     text: t,
                     icon,
                     role,
+                    name_role,
                 } => {
+                    // The name is a small semibold label, smaller than a
+                    // line's text, so that the lines stand out.
+                    let name = text::caption_heading(t.clone()).wrapping(Wrapping::None);
                     let parts = row::with_children(vec![
                         container(look::tinted_icon(icon, DEVICE_ICON, *role))
                             .id(element_id(i, "icon"))
                             .into(),
-                        container(text(t.clone()).wrapping(Wrapping::None))
+                        container(look::in_role(name, *name_role))
                             .id(element_id(i, "name"))
                             .into(),
                     ])
                     .spacing(DEVICE_GAP)
                     .align_y(Alignment::Center);
+                    let side = f32::from(PAGE_SIDE_PADDING);
+                    let heading = container(parts)
+                        .id(entry_id(i))
+                        .padding([0.0, side])
+                        .width(Length::Fill)
+                        .height(Length::Fixed(DEVICE_HEADING_HEIGHT))
+                        .align_y(Vertical::Center);
                     Part::Entry(
-                        container(container(padded(parts)).id(entry_id(i)))
+                        container(heading)
                             .padding([0.0, 0.0, 0.0, DEVICE_INDENT])
                             .into(),
                     )
                 }
-                Drawn::Separator => Part::Entry(
-                    container(padded(divider::horizontal::default()))
-                        .id(entry_id(i))
-                        .into(),
+                Drawn::Separator(SeparatorLook::Space) => Part::Entry(
+                    container(
+                        Space::new()
+                            .width(Length::Fill)
+                            .height(Length::Fixed(SECTION_GAP)),
+                    )
+                    .id(entry_id(i))
+                    .into(),
+                ),
+                Drawn::Separator(SeparatorLook::Rule) => Part::Entry(
+                    container(padded(
+                        container(divider::horizontal::default()).id(element_id(i, "rule")),
+                    ))
+                    .id(entry_id(i))
+                    .into(),
                 ),
                 Drawn::Message { text: t } => Part::Entry(
                     container(menu_button(text(t.clone())).on_press(Clicked::Message))
@@ -704,47 +899,44 @@ pub fn view<'a>(plan: &Plan) -> cosmic::Element<'a, Clicked> {
                         Drawn::HomepageLink { .. } => Clicked::HomepageLink,
                         _ => Clicked::SettingsLink,
                     };
-                    let parts = row::with_children(vec![
-                        container(look::tinted_icon(icon, LINK_ICON, *role))
-                            .id(element_id(i, "icon"))
-                            .into(),
-                        container(text(t.clone())).id(element_id(i, "name")).into(),
-                    ])
-                    .spacing(LINK_GAP)
-                    .align_y(Alignment::Center);
-                    Part::Entry(
-                        container(menu_button(parts).on_press(message))
-                            .id(entry_id(i))
-                            .into(),
-                    )
+                    Part::Foot(foot_button(i, t, icon, *role, message))
                 }
             }
         })
         .collect();
-    // Each run of lines of one card number becomes that card.
+    // Each run of lines of one card number becomes that card, and the run
+    // of buttons of the foot becomes their row.
     let mut children: Vec<cosmic::Element<'a, Clicked>> = Vec::new();
-    let mut open: Option<(usize, Vec<widget::list::ListButton<'a, Clicked>>)> = None;
+    let mut open: Option<(usize, Vec<(cosmic::Element<'a, Clicked>, Clicked)>)> = None;
+    let mut buttons: Vec<cosmic::Element<'a, Clicked>> = Vec::new();
     for part in parts {
+        if !matches!(part, Part::Line(..)) {
+            if let Some((n, items)) = open.take() {
+                children.push(card(n, items));
+            }
+        }
+        if !matches!(part, Part::Foot(_)) && !buttons.is_empty() {
+            children.push(foot(std::mem::take(&mut buttons)));
+        }
         match part {
-            Part::Line(number, item) => match &mut open {
-                Some((n, items)) if *n == number => items.push(item),
+            Part::Line(number, content, message) => match &mut open {
+                Some((n, items)) if *n == number => items.push((content, message)),
                 _ => {
                     if let Some((n, items)) = open.take() {
                         children.push(card(n, items));
                     }
-                    open = Some((number, vec![item]));
+                    open = Some((number, vec![(content, message)]));
                 }
             },
-            Part::Entry(element) => {
-                if let Some((n, items)) = open.take() {
-                    children.push(card(n, items));
-                }
-                children.push(element);
-            }
+            Part::Foot(element) => buttons.push(element),
+            Part::Entry(element) => children.push(element),
         }
     }
     if let Some((n, items)) = open.take() {
         children.push(card(n, items));
+    }
+    if !buttons.is_empty() {
+        children.push(foot(buttons));
     }
     scrollable(column::with_children(children).width(Length::Fill)).into()
 }

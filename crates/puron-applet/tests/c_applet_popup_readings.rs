@@ -124,17 +124,28 @@ fn line<'a>(plan: &'a Plan, id: &str) -> &'a popup::Line {
         .unwrap_or_else(|| panic!("no line {id}"))
 }
 
-/// Each device heading's icon name and role, with the identity of the
-/// first line under it.
-fn devices(plan: &Plan) -> Vec<(&'static str, Role, String)> {
+/// Each device heading's icon name, role and name role, with the identity
+/// of the first line under it.
+fn devices(plan: &Plan) -> Vec<(&'static str, Role, Role, String)> {
     let mut out = Vec::new();
     for (i, e) in plan.entries.iter().enumerate() {
-        if let Drawn::Device { icon, role, .. } = e {
+        if let Drawn::Device {
+            icon,
+            role,
+            name_role,
+            ..
+        } = e
+        {
             let first = plan.entries[i + 1..].iter().find_map(|e| match e {
                 Drawn::Line(l) => Some(l.identity.clone()),
                 _ => None,
             });
-            out.push((*icon, *role, first.expect("a line under the heading")));
+            out.push((
+                *icon,
+                *role,
+                *name_role,
+                first.expect("a line under the heading"),
+            ));
         }
     }
     out
@@ -180,9 +191,10 @@ fn inside(r: Rectangle, area: Rectangle) -> bool {
 }
 
 /// The readings of the four sections: each section heading has the icon
-/// of its class and the color of its tile. Voltage and Power share the
-/// lightning icon and differ in color. Each icon is one that the applet
-/// is known to find.
+/// of its class and the color of its tile; Temperature takes the accent of
+/// the CPU that it holds, as Fan does. Voltage and Power share the
+/// lightning icon and differ in color. Each icon is one that the applet is
+/// known to find.
 #[test]
 fn c_applet_popup_49() {
     puron_testkit::limit("C-applet.popup-49", LIMIT, || {
@@ -206,7 +218,7 @@ fn c_applet_popup_49() {
         assert_eq!(
             got,
             [
-                ("Temperature", "puron-temperature-symbolic", Role::Orange),
+                ("Temperature", "puron-temperature-symbolic", Role::Accent),
                 ("Fan", "puron-fan-symbolic", Role::Accent),
                 ("Voltage", "puron-voltage-symbolic", Role::Green),
                 ("Power", "puron-voltage-symbolic", Role::Purple),
@@ -219,10 +231,11 @@ fn c_applet_popup_49() {
 }
 
 /// Set `limits` of heat.json has one device of each kind: each device
-/// heading has the icon of its kind, the panel's, in the kind's color; a
-/// device that Puron does not tell apart is grey. In set `waiting` the CPU
-/// group that holds only the waiting line still has the CPU's icon. Each
-/// icon is one that the applet is known to find.
+/// heading has the icon of its kind, the panel's, in the kind's color, the
+/// CPU in the accent; a device that Puron does not tell apart is grey.
+/// Every device name is grey. In set `waiting` the CPU group that holds
+/// only the waiting line still has the CPU's icon and color. Each icon is
+/// one that the applet is known to find.
 #[test]
 fn c_applet_popup_50() {
     puron_testkit::limit("C-applet.popup-50", LIMIT, || {
@@ -233,7 +246,7 @@ fn c_applet_popup_50() {
             (
                 "coretemp-isa-0000",
                 "puron-cpu-temperature-symbolic",
-                Role::Orange,
+                Role::Accent,
             ),
             (
                 "amdgpu-pci-0300",
@@ -260,12 +273,13 @@ fn c_applet_popup_50() {
         ];
         let got = devices(&plan);
         assert_eq!(got.len(), 7, "{got:?}");
-        for (icon, role, first) in &got {
+        for (icon, role, name_role, first) in &got {
             let (chip, want_icon, want_role) = want
                 .iter()
                 .find(|(chip, _, _)| first.contains(chip))
                 .unwrap_or_else(|| panic!("no device for {first}"));
             assert_eq!((*icon, *role), (*want_icon, *want_role), "{chip}");
+            assert_eq!(*name_role, Role::Muted, "name of {chip}");
             assert!(listed(icon), "{icon} is not in names.tsv");
         }
         let raw = readings("heat.json", "waiting");
@@ -275,7 +289,8 @@ fn c_applet_popup_50() {
             devices(&plan)[0],
             (
                 "puron-cpu-temperature-symbolic",
-                Role::Orange,
+                Role::Accent,
+                Role::Muted,
                 "@cpu".to_string()
             )
         );
@@ -375,8 +390,8 @@ fn c_applet_popup_52() {
 /// The entries "Settings" and "About" have a grey gear and a grey "i",
 /// with the readings and with the message of no readings alike; each icon
 /// is one that the applet is known to find. Drawn 472 px wide, each icon
-/// is 16 × 16 px and starts 24 px right of the popup's left edge, its text
-/// starts 10 px after it, and the two share a vertical center.
+/// is 16 × 16 px, its text starts 10 px after it, the two share a vertical
+/// center, and together they are centered in their button.
 #[test]
 fn c_applet_popup_53() {
     puron_testkit::limit("C-applet.popup-53", LIMIT, || {
@@ -407,18 +422,22 @@ fn c_applet_popup_53() {
             }
         }
         let mut sim = simulate(&readings, popup::MAX_WIDTH);
-        let root = rect(&mut sim, Id::new("root"));
         for (i, e) in readings.entries.iter().enumerate() {
             if !matches!(e, Drawn::SettingsLink { .. } | Drawn::HomepageLink { .. }) {
                 continue;
             }
             let icon = part(&mut sim, i, "icon");
             let text = part(&mut sim, i, "name");
+            let button = rect(&mut sim, popup::entry_id(i));
             assert!(
                 near(icon.width, 16.0) && near(icon.height, 16.0),
                 "entry {i}: icon {icon:?}"
             );
-            assert!(near(icon.x - root.x, 24.0), "entry {i}: icon {icon:?}");
+            let group = (icon.x + right(&text)) / 2.0;
+            assert!(
+                (group - button.center().x).abs() <= 1.0,
+                "entry {i}: icon {icon:?} and text {text:?} off the center of {button:?}"
+            );
             assert!(
                 near(text.x, right(&icon) + 10.0),
                 "entry {i}: text {text:?} after icon {icon:?}"
@@ -493,10 +512,12 @@ fn c_applet_popup_54() {
 
 /// The drive set `example`, drawn 360 and 472 px wide. Each section's
 /// tile is 28 × 28 px with its 16 × 16 icon centered within 1 px, and the
-/// heading text starts 10 px after the tile. Each device heading's icon is
-/// 16 × 16 px, its name starts 8 px after it, and the two share a vertical
-/// center. Each value ends 14 px inside its card's right edge, and each
-/// line is at least 32 px high inside its 1 px of padding above and below.
+/// heading text starts 10 px after the tile. Each device heading is 30 px
+/// high; its icon is 16 × 16 px, its name starts 8 px after it, the two
+/// share a vertical center, and the name is smaller than the name of the
+/// line under it. Each value ends 14 px inside its card's right edge, and
+/// each line is at least 32 px high inside its 1 px of padding above and
+/// below.
 #[test]
 fn c_applet_popup_56() {
     puron_testkit::limit("C-applet.popup-56", LIMIT, || {
@@ -542,6 +563,20 @@ fn c_applet_popup_56() {
                         assert!(
                             (icon.center().y - name.center().y).abs() <= 1.0,
                             "{width}: icon {icon:?} and name {name:?} off center"
+                        );
+                        let heading = rect(&mut sim, popup::entry_id(i));
+                        assert!(
+                            near(heading.height, 30.0),
+                            "{width}: device heading {i} {heading:?}"
+                        );
+                        let next = part(&mut sim, i + 1, "name");
+                        assert!(
+                            matches!(plan.entries[i + 1], Drawn::Line(_)),
+                            "{width}: no line under device heading {i}"
+                        );
+                        assert!(
+                            name.height < next.height,
+                            "{width}: device name {name:?} not smaller than line name {next:?}"
                         );
                     }
                     Drawn::Line(l) => {

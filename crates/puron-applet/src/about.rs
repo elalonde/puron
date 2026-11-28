@@ -14,7 +14,7 @@ use puron_engine::engine::{ProviderState, Snapshot};
 use puron_engine::registry;
 
 use crate::look::{self, Role, TextStyle};
-use crate::popup::{element_id, entry_id, menu_button, padded, Event, Reply, PAGE_SIDE_PADDING};
+use crate::popup::{element_id, entry_id, padded, Event, Reply, PAGE_SIDE_PADDING};
 
 /// The kind of package that this program was built for. The build sets
 /// it (`make install` with `PACKAGE`); the program never tests at run
@@ -220,8 +220,9 @@ pub enum Align {
 /// The kind of button that a clickable entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
-    /// libcosmic's applet menu button, as wide as the popup.
-    Menu,
+    /// A small fully rounded button on the card color, as wide as its
+    /// content.
+    Pill,
     /// A button with no background, in the class of libcosmic's links.
     Link,
     /// libcosmic's accent button, the class of `button::suggested`.
@@ -243,6 +244,12 @@ pub struct Look {
     pub icon: Option<(&'static str, Role)>,
     /// The kind of button, for an entry that answers a click.
     pub press: Option<Press>,
+    /// Whether the entry's text sits on a pill, a small fully rounded
+    /// label on the card color: only the version's does.
+    pub pill: bool,
+    /// The color role of the dot in front of a source's state text, which
+    /// is the state's own; no other entry has a dot.
+    pub dot: Option<Role>,
 }
 
 /// The color role of the state text of the source at `index` of
@@ -271,7 +278,7 @@ fn looks(entries: &[Entry], input: &Input) -> Vec<Look> {
                     Align::Start,
                     vec![body(Role::Default)],
                     Some((*icon, Role::Default)),
-                    Some(Press::Menu),
+                    Some(Press::Pill),
                 ),
                 Entry::Separator => (Place::Row, Align::Start, vec![], None, None),
                 Entry::Name(_) => (
@@ -284,7 +291,7 @@ fn looks(entries: &[Entry], input: &Input) -> Vec<Look> {
                 Entry::Version(_) => (
                     Place::Header,
                     Align::Center,
-                    vec![body(Role::Default)],
+                    vec![(TextStyle::Caption, Role::Muted)],
                     None,
                     None,
                 ),
@@ -339,12 +346,19 @@ fn looks(entries: &[Entry], input: &Input) -> Vec<Look> {
                     Some(Press::Suggested),
                 ),
             };
+            // A source's dot takes the role of its state text.
+            let dot = match e {
+                Entry::Source { .. } => texts.get(1).map(|(_, role)| *role),
+                _ => None,
+            };
             Look {
                 place,
                 align,
                 texts,
                 icon,
                 press,
+                pill: matches!(e, Entry::Version(_)),
+                dot,
             }
         })
         .collect()
@@ -464,17 +478,29 @@ const COUNT_WIDTH: f32 = 28.0;
 const BLOCK_GAP: f32 = 16.0;
 /// The space in px between a heading and the card under it.
 const HEADING_GAP: f32 = 6.0;
+/// The space in px between a card's left or right edge and the texts of
+/// its rows, where the dividers between the rows start.
+const CARD_INSET: f32 = 14.0;
+/// The space in px around the version's text in its pill: 2 at the top
+/// and bottom, 8 at the sides.
+const VERSION_PADDING: [f32; 2] = [2.0, 8.0];
 
-/// The widget ID of the card at `place`: `card-facts`, `card-sources` or
-/// `card-links`, so that tests can find its rectangle. Any other place has
-/// no card and gets `card-none`.
-pub fn card_id(place: Place) -> Id {
-    Id::new(match place {
+/// The name of the card at `place`, which is its widget ID.
+fn card_name(place: Place) -> &'static str {
+    match place {
         Place::CardFacts => "card-facts",
         Place::CardSources => "card-sources",
         Place::CardLinks => "card-links",
         _ => "card-none",
-    })
+    }
+}
+
+/// The widget ID of the card at `place`: `card-facts`, `card-sources` or
+/// `card-links`, so that tests can find its rectangle. Any other place has
+/// no card and gets `card-none`. The divider under a card's `k`-th row has
+/// the card's ID followed by `-divider-<k>`.
+pub fn card_id(place: Place) -> Id {
+    Id::new(card_name(place))
 }
 
 /// The text at index `n` of `look.texts`, drawn in its style and role.
@@ -489,10 +515,11 @@ fn styled_text<'a>(content: String, look: &Look, n: usize) -> cosmic::Element<'a
 
 /// The widgets of entry `i`, without the container that carries its ID.
 /// A text that tests measure sits in a container with the ID
-/// `popup::element_id(i, part)`: Back's and a link's `icon`, a link's,
-/// the header's, a heading's and the button's `text`, a field's `label`,
-/// and a source's `state` and `count`; the "Copy details" button itself
-/// sits in one with the ID `button`.
+/// `popup::element_id(i, part)`: Back's and a link's `icon`, Back's, a
+/// link's, the header's, a heading's and the button's `text`, a field's
+/// `label`, and a source's `name`, `state` and `count`; the version's pill
+/// is `pill` and a source's dot `dot`; the buttons "Back" and "Copy
+/// details" themselves sit in one with the ID `button`.
 fn entry_view<'a>(i: usize, e: &Entry, look: &Look) -> cosmic::Element<'a, Clicked> {
     let part = |content: cosmic::Element<'a, Clicked>, name: &str| {
         container(content).id(element_id(i, name))
@@ -506,11 +533,12 @@ fn entry_view<'a>(i: usize, e: &Entry, look: &Look) -> cosmic::Element<'a, Click
         Entry::Back { text: t, .. } => {
             let parts = row::with_children(vec![
                 part(icon_of(16), "icon").into(),
-                styled_text(t.clone(), look, 0),
+                part(styled_text(t.clone(), look, 0), "text").into(),
             ])
             .spacing(8)
             .align_y(Alignment::Center);
-            menu_button(parts).on_press(Clicked::Back).into()
+            let back = look::back_button(parts).on_press(Clicked::Back);
+            padded(part(back.into(), "button")).into()
         }
         Entry::Separator => padded(divider::horizontal::default()).into(),
         Entry::Name(t) | Entry::Version(t) | Entry::Summary(t) | Entry::Heading(t) => {
@@ -518,7 +546,16 @@ fn entry_view<'a>(i: usize, e: &Entry, look: &Look) -> cosmic::Element<'a, Click
                 Align::Center => Horizontal::Center,
                 Align::Start => Horizontal::Left,
             };
-            container(part(styled_text(t.clone(), look, 0), "text"))
+            let text = part(styled_text(t.clone(), look, 0), "text");
+            let content: cosmic::Element<'a, Clicked> = if look.pill {
+                part(text.into(), "pill")
+                    .padding(VERSION_PADDING)
+                    .class(cosmic::theme::Container::custom(look::pill))
+                    .into()
+            } else {
+                text.into()
+            };
+            container(content)
                 .width(Length::Fill)
                 .align_x(horizontal)
                 .into()
@@ -540,17 +577,27 @@ fn entry_view<'a>(i: usize, e: &Entry, look: &Look) -> cosmic::Element<'a, Click
                 values.into(),
             ])
             .spacing(10)
+            .padding([0.0, CARD_INSET])
             .into()
         }
         Entry::Source { name, state, count } => {
             let count = count.map(|n| n.to_string()).unwrap_or_default();
+            let state_text = part(styled_text(state.clone(), look, 1), "state").into();
+            let state: cosmic::Element<'a, Clicked> = match look.dot {
+                Some(role) => row::with_children(vec![
+                    look::state_dot(role, element_id(i, "dot")),
+                    state_text,
+                ])
+                .spacing(look::DOT_GAP)
+                .align_y(Alignment::Center)
+                .into(),
+                None => state_text,
+            };
             let parts = row::with_children(vec![
-                container(styled_text(name.to_string(), look, 0))
+                container(part(styled_text(name.to_string(), look, 0), "name"))
                     .width(Length::Fixed(SOURCE_NAME_WIDTH))
                     .into(),
-                container(part(styled_text(state.clone(), look, 1), "state"))
-                    .width(Length::Fill)
-                    .into(),
+                container(state).width(Length::Fill).into(),
                 container(part(styled_text(count, look, 2), "count"))
                     .width(Length::Fixed(COUNT_WIDTH))
                     .align_x(Horizontal::Right)
@@ -558,7 +605,7 @@ fn entry_view<'a>(i: usize, e: &Entry, look: &Look) -> cosmic::Element<'a, Click
             ])
             .spacing(8)
             .align_y(Alignment::Center);
-            container(parts).padding([6.0, 0.0]).into()
+            container(parts).padding([6.0, CARD_INSET]).into()
         }
         Entry::Link { text: t, url } => {
             let parts = row::with_children(vec![
@@ -604,7 +651,7 @@ fn entry_view<'a>(i: usize, e: &Entry, look: &Look) -> cosmic::Element<'a, Click
 /// one that the plan names.
 fn press_class(press: Option<Press>) -> cosmic::theme::Button {
     match press {
-        Some(Press::Menu) => cosmic::theme::Button::AppletMenu,
+        Some(Press::Pill) => look::pill_button(),
         Some(Press::Link) => cosmic::theme::Button::Link,
         Some(Press::Suggested) => cosmic::theme::Button::Suggested,
         None => cosmic::theme::Button::Standard,
@@ -612,10 +659,12 @@ fn press_class(press: Option<Press>) -> cosmic::theme::Button {
 }
 
 /// The page's content, built from the plan alone with libcosmic's
-/// widgets. "Back" and the separator are full-width entries like those of
-/// the temperatures. Below them, between the two side paddings, come the
-/// centered header, the card of the facts, the heading "Sensor sources"
-/// with its card, the heading "Links" with its card, and the button.
+/// widgets. "Back", a small rounded button at the left, and the separator
+/// are entries like those of the temperatures. Below them, between the two
+/// side paddings, come the centered header with the version on its pill,
+/// the card of the facts, the heading "Sensor sources" with its card, the
+/// heading "Links" with its card, and the button; thin dividers part the
+/// rows of each card.
 ///
 /// Each entry sits in a container with the ID `popup::entry_id(index)`,
 /// and each card has the ID of `card_id`. Texts wrap instead of being
@@ -651,15 +700,24 @@ pub fn view<'a>(plan: &Plan) -> cosmic::Element<'a, Clicked> {
                 .spacing(2)
                 .width(Length::Fill)
                 .into(),
-            Place::CardFacts => look::card(column::with_children(run).spacing(6), [12.0, 14.0])
-                .id(card_id(place))
-                .into(),
-            Place::CardSources => look::card(column::with_children(run), [6.0, 14.0])
-                .id(card_id(place))
-                .into(),
-            Place::CardLinks => look::card(column::with_children(run), [4.0, 0.0])
-                .id(card_id(place))
-                .into(),
+            // The rows carry the card's side insets themselves, so that the
+            // dividers between them can start at their texts and stop short
+            // of the card's right edge by another amount.
+            Place::CardFacts => {
+                look::divided_card(run, CARD_INSET, card_name(place), 6.0, [12.0, 0.0])
+                    .id(card_id(place))
+                    .into()
+            }
+            Place::CardSources => {
+                look::divided_card(run, CARD_INSET, card_name(place), 0.0, [6.0, 0.0])
+                    .id(card_id(place))
+                    .into()
+            }
+            Place::CardLinks => {
+                look::divided_card(run, CARD_INSET, card_name(place), 0.0, [4.0, 0.0])
+                    .id(card_id(place))
+                    .into()
+            }
             Place::Page => {
                 let entry = column::with_children(run).width(Length::Fill).into();
                 if is_heading {

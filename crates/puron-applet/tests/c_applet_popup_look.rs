@@ -227,9 +227,9 @@ fn c_applet_popup_44__readings() {
 }
 
 /// The About page drawn at the narrowest and the widest popup: Back's
-/// icon, the two headings, the three cards and the "Copy details" button
+/// button, the two headings, the three cards and the "Copy details" button
 /// start 24 px right of the popup's left edge, and the cards and the
-/// button end 24 px left of its right edge.
+/// "Copy details" button end 24 px left of its right edge.
 #[test]
 fn c_applet_popup_44__about() {
     puron_testkit::limit("C-applet.popup-44", LIMIT, || {
@@ -248,8 +248,8 @@ fn c_applet_popup_44__about() {
         for width in [popup::WIDTH, popup::MAX_WIDTH] {
             let mut s = sim(about::view(&plan), width);
             let root = rect(&mut s, Id::new("root"));
-            let back = rect(&mut s, popup::element_id(0, "icon"));
-            at_left("Back icon", width, back, root);
+            let back = rect(&mut s, popup::element_id(0, "button"));
+            at_left("Back button", width, back, root);
             for &h in &headings {
                 let r = rect(&mut s, popup::entry_id(h));
                 at_left(&format!("heading {h}"), width, r, root);
@@ -277,7 +277,7 @@ fn temperature_tile_x(width: f32) -> f32 {
 }
 
 /// The Settings page drawn at the narrowest and the widest popup: Back's
-/// icon and each section's icon tile start 24 px right of the popup's
+/// button and each section's icon tile start 24 px right of the popup's
 /// left edge, each tile where the temperatures' "Temperature" tile starts
 /// at the same width, and each section's card reaches from 24 px right of
 /// the popup's left edge to 24 px left of its right edge.
@@ -290,8 +290,8 @@ fn c_applet_popup_44__settings() {
             let readings = temperature_tile_x(width);
             let mut s = sim(settings::view(&plan), width);
             let root = rect(&mut s, Id::new("root"));
-            let back = rect(&mut s, settings::id("back-icon"));
-            at_left("Back icon", width, back, root);
+            let back = rect(&mut s, settings::id("back"));
+            at_left("Back button", width, back, root);
             for n in 1..=5 {
                 let tile = rect(&mut s, settings::id(format!("tile-{n}")));
                 at_left(&format!("tile {n}"), width, tile, root);
@@ -327,7 +327,7 @@ fn c_applet_popup_45() {
             (
                 "Generic Sensor Providers",
                 "puron-cpu-temperature-symbolic",
-                Role::Orange,
+                Role::Accent,
             ),
             (
                 "GPU Sensor Providers",
@@ -680,7 +680,6 @@ fn expected(role: Role, theme: &Theme) -> Option<Color> {
         Role::Warning => t.warning_color(),
         Role::Destructive => t.destructive_color(),
         Role::Accent => t.accent_text_color(),
-        Role::Orange => p.accent_orange,
         Role::Purple => p.accent_purple,
         Role::Indigo => p.accent_indigo,
         Role::Green => p.accent_green,
@@ -713,7 +712,7 @@ fn c_applet_popup_57() {
     });
 }
 
-/// Under libcosmic's built-in dark and light themes, each of the ten
+/// Under libcosmic's built-in dark and light themes, each of the nine
 /// roles gives the color of the theme that the table of roles names, and
 /// the default role gives none; every other role has a different color in
 /// the dark theme than in the light one, so no role is a fixed color; and
@@ -732,7 +731,6 @@ fn c_applet_popup_47() {
                 Role::Warning,
                 Role::Destructive,
                 Role::Accent,
-                Role::Orange,
                 Role::Purple,
                 Role::Indigo,
                 Role::Green,

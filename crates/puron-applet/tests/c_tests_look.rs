@@ -89,9 +89,9 @@ fn inside(r: Rectangle, area: Rectangle) -> bool {
 }
 
 /// The About plan: the name, the version and the summary have the place
-/// `header` and are centered; the name is in the title style, the version
-/// in body text, both in the default color, and the summary in grey body
-/// text. Drawn at the narrowest and the widest popup, each of the three
+/// `header` and are centered; the name is in the title style in the
+/// default color, the version in grey caption text, and the summary in
+/// grey body text. Drawn at the narrowest and the widest popup, each of the three
 /// texts has its horizontal center within 1 px of the popup's, and the
 /// name is taller than the version.
 #[test]
@@ -100,7 +100,7 @@ fn c_tests_49() {
         let plan = plan();
         let expect = [
             (TextStyle::Title3, Role::Default),
-            (TextStyle::Body, Role::Default),
+            (TextStyle::Caption, Role::Muted),
             (TextStyle::Body, Role::Muted),
         ];
         for (n, want) in (2..5).zip(expect) {
@@ -507,6 +507,130 @@ fn c_tests_54() {
                     close: false
                 },
                 "{e:?}"
+            );
+        }
+    });
+}
+
+/// The look of each Source entry of `plan`, in the page's order.
+fn source_looks(plan: &Plan) -> Vec<&about::Look> {
+    plan.entries
+        .iter()
+        .zip(&plan.looks)
+        .filter(|(e, _)| matches!(e, Entry::Source { .. }))
+        .map(|(_, l)| l)
+        .collect()
+}
+
+/// The source sets `all` on the Debian package, `flatpak-on` and `off`:
+/// each source's state text has a dot in front of it in the same color
+/// role as the text, so green for an available source, grey for one that
+/// is off or not available, and the warning color for liquidctl in the
+/// Flatpak. Drawn at the widest popup with `all`, each dot is 6 × 6 px, ends
+/// 6 px before its state text, shares the text's vertical center and lies
+/// right of the source's name.
+#[test]
+fn c_tests_55() {
+    puron_testkit::limit("C-tests-55", LIMIT, || {
+        use Role::{Muted, Success, Warning};
+        let all = plan();
+        let flatpak = plan_of(Package::Flatpak, ALL);
+        let off = plan_of(Package::Deb, OFF);
+        let dots =
+            |p: &Plan| -> Vec<Option<Role>> { source_looks(p).iter().map(|l| l.dot).collect() };
+        assert_eq!(
+            dots(&all),
+            [
+                Some(Success),
+                Some(Success),
+                Some(Muted),
+                Some(Success),
+                Some(Muted)
+            ],
+            "all"
+        );
+        assert_eq!(dots(&flatpak)[4], Some(Warning), "flatpak-on liquidctl");
+        assert_eq!(dots(&off), [Some(Muted); 5], "off");
+        for p in [&all, &flatpak, &off] {
+            for l in source_looks(p) {
+                assert_eq!(l.dot, Some(l.texts[1].1), "dot and state text of {l:?}");
+            }
+        }
+        let mut s = sim(&all, popup::MAX_WIDTH);
+        let sources: Vec<usize> = all
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, Entry::Source { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(sources.len(), 5, "sources");
+        for i in sources {
+            let dot = rect(&mut s, popup::element_id(i, "dot"));
+            let state = rect(&mut s, popup::element_id(i, "state"));
+            let name = rect(&mut s, popup::element_id(i, "name"));
+            assert!(
+                near(dot.width, 6.0, TOL) && near(dot.height, 6.0, TOL),
+                "entry {}: dot {dot:?}",
+                i + 1
+            );
+            assert!(
+                near(right(dot), state.x - 6.0, TOL),
+                "entry {}: dot {dot:?} against state {state:?}",
+                i + 1
+            );
+            assert!(
+                (dot.center().y - state.center().y).abs() <= 1.0,
+                "entry {}: dot {dot:?} and state {state:?} off center",
+                i + 1
+            );
+            assert!(
+                dot.x >= right(name),
+                "entry {}: dot {dot:?} over the name {name:?}",
+                i + 1
+            );
+        }
+    });
+}
+
+/// The About plan of version 1.6.0: entry 4, the version, is
+/// `Version 1.6.0` in grey caption text, centered in the header, on a
+/// pill. Drawn at the narrowest and the widest popup, the pill holds the
+/// text with 8 px at its left and right and 2 px above and below, is
+/// centered on the popup within 1 px, and lies between the name and the
+/// summary.
+#[test]
+fn c_tests_56() {
+    puron_testkit::limit("C-tests-56", LIMIT, || {
+        let plan = plan();
+        assert_eq!(plan.entries[3], Entry::Version("Version 1.6.0".to_string()));
+        let look = &plan.looks[3];
+        assert_eq!(look.place, Place::Header);
+        assert_eq!(look.align, Align::Center);
+        assert_eq!(look.texts, [(TextStyle::Caption, Role::Muted)]);
+        assert!(look.pill, "the version has no pill");
+        for width in [popup::WIDTH, popup::MAX_WIDTH] {
+            let mut s = sim(&plan, width);
+            let root = rect(&mut s, Id::new("root"));
+            let pill = rect(&mut s, popup::element_id(3, "pill"));
+            let text = rect(&mut s, popup::element_id(3, "text"));
+            let name = rect(&mut s, popup::element_id(2, "text"));
+            let summary = rect(&mut s, popup::element_id(4, "text"));
+            assert!(
+                near(text.x - pill.x, 8.0, TOL) && near(right(pill) - right(text), 8.0, TOL),
+                "width {width}: pill {pill:?} around text {text:?}"
+            );
+            assert!(
+                near(pill.height, text.height + 4.0, TOL),
+                "width {width}: pill {pill:?} around text {text:?}"
+            );
+            assert!(
+                near(center_x(pill), center_x(root), 1.0),
+                "width {width}: pill {pill:?} off the center of {root:?}"
+            );
+            assert!(
+                pill.y >= bottom(name) && bottom(pill) <= summary.y,
+                "width {width}: pill {pill:?} not between {name:?} and {summary:?}"
             );
         }
     });

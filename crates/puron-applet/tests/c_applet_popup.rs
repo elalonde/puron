@@ -20,7 +20,7 @@ use cosmic::Theme;
 use iced_test::{selector, Simulator};
 use puron_applet::i18n;
 use puron_applet::panel;
-use puron_applet::popup::{self, Clicked, Drawn, Event, Plan, Reply};
+use puron_applet::popup::{self, Clicked, Drawn, Event, Plan, Reply, SeparatorLook};
 use puron_core::menu::{self, Key, Menu, Report, Update};
 use puron_core::panel::State;
 use puron_core::rows::{Kind, RawReading, ShownClasses};
@@ -107,7 +107,7 @@ fn notation(plan: &Plan) -> Vec<String> {
             ),
             Drawn::Section { text, .. } => text.clone(),
             Drawn::Device { text, .. } => format!("  {text}"),
-            Drawn::Separator => "—".into(),
+            Drawn::Separator(_) => "—".into(),
             Drawn::Message { .. } => "message".into(),
             Drawn::HomepageLink { .. } => "homepage".into(),
             Drawn::SettingsLink { .. } => "settings".into(),
@@ -168,6 +168,11 @@ fn right(r: &Rectangle) -> f32 {
 
 const CPU_LINE: &str = "coretemp: CPU";
 
+/// The captured readings with the pins `P1`: the popup draws one entry per
+/// layout entry, of its kind and in its order. Laid out, each entry starts
+/// at or below the bottom of the one before it, except "About", which
+/// stands beside "Settings": the same top edge, and its left edge at or
+/// right of the right edge of "Settings".
 #[test]
 fn c_applet_popup_1() {
     puron_testkit::limit("C-applet.popup-1", LIMIT, || {
@@ -181,19 +186,39 @@ fn c_applet_popup_1() {
                 (menu::Entry::Line(it), Drawn::Line(l)) => assert_eq!(l.identity, it.identity),
                 (menu::Entry::Section(_), Drawn::Section { .. })
                 | (menu::Entry::Device(..), Drawn::Device { .. })
-                | (menu::Entry::Separator, Drawn::Separator)
+                | (menu::Entry::Separator, Drawn::Separator(_))
                 | (menu::Entry::HomepageLink { .. }, Drawn::HomepageLink { .. })
                 | (menu::Entry::SettingsLink, Drawn::SettingsLink { .. }) => {}
                 (e, d) => panic!("entry {e:?} drawn as {d:?}"),
             }
         }
         // Laid out, no entry overlaps the one above it: each top edge is at
-        // or below the previous bottom edge.
+        // or below the previous bottom edge. "About" follows "Settings" in
+        // the same row instead.
         let mut sim = simulate(&plan);
         let r: Vec<Rectangle> = (0..plan.entries.len())
             .map(|i| bounds(&mut sim, popup::entry_id(i)))
             .collect();
         for i in 1..r.len() {
+            if matches!(plan.entries[i], Drawn::HomepageLink { .. }) {
+                assert!(
+                    matches!(plan.entries[i - 1], Drawn::SettingsLink { .. }),
+                    "entry {i}: About not after Settings"
+                );
+                assert!(
+                    near(r[i].y, r[i - 1].y, 0.5),
+                    "About top {} against Settings top {}",
+                    r[i].y,
+                    r[i - 1].y
+                );
+                assert!(
+                    r[i].x >= right(&r[i - 1]),
+                    "About left {} before Settings right {}",
+                    r[i].x,
+                    right(&r[i - 1])
+                );
+                continue;
+            }
             assert!(
                 r[i].y >= r[i - 1].y + r[i - 1].height,
                 "entry {i} top {} above {} bottom {}",
@@ -446,7 +471,7 @@ fn c_applet_popup_9() {
 fn assert_links_last(plan: &Plan) {
     let n = plan.entries.len();
     assert!(n >= 3, "too few entries: {n}");
-    assert_eq!(plan.entries[n - 3], Drawn::Separator);
+    assert_eq!(plan.entries[n - 3], Drawn::Separator(SeparatorLook::Rule));
     assert!(
         matches!(plan.entries[n - 2], Drawn::SettingsLink { .. }),
         "second-last entry: {:?}",
@@ -944,7 +969,7 @@ fn c_applet_popup_55() {
                     open(Some(Event::PinClick(l.identity.clone()))),
                     Some(Clicked::Line(l.identity.clone())),
                 ),
-                Drawn::Section { .. } | Drawn::Device { .. } | Drawn::Separator => {
+                Drawn::Section { .. } | Drawn::Device { .. } | Drawn::Separator(_) => {
                     (open(None), None)
                 }
                 Drawn::SettingsLink { .. } => {
@@ -996,7 +1021,7 @@ fn c_applet_popup_22() {
             .filter(|(_, e)| {
                 matches!(
                     e,
-                    Drawn::Section { .. } | Drawn::Device { .. } | Drawn::Separator
+                    Drawn::Section { .. } | Drawn::Device { .. } | Drawn::Separator(_)
                 )
             })
             .map(|(i, _)| i)
