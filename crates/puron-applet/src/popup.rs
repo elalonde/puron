@@ -632,16 +632,17 @@ enum Part<'a> {
     Entry(cosmic::Element<'a, Clicked>),
 }
 
+/// A line waiting for its card: its content and the message of a click on
+/// it.
+type CardLine<'a> = (cosmic::Element<'a, Clicked>, Clicked);
+
 /// The card of the lines `items`, each a line's content with the message
 /// of a click on it, as a Settings section's card: each line a list item
 /// button whose hover fills the line inside the card, and between two
 /// lines a divider that starts where the names start. It lies between the
 /// page's side paddings, so it starts at the section heading's left edge,
 /// with some space below it.
-fn card<'a>(
-    number: usize,
-    items: Vec<(cosmic::Element<'a, Clicked>, Clicked)>,
-) -> cosmic::Element<'a, Clicked> {
+fn card<'a>(number: usize, items: Vec<CardLine<'a>>) -> cosmic::Element<'a, Clicked> {
     let padding = Padding {
         top: LINE_PADDING_VERTICAL,
         bottom: LINE_PADDING_VERTICAL,
@@ -907,7 +908,7 @@ pub fn view<'a>(plan: &Plan) -> cosmic::Element<'a, Clicked> {
     // Each run of lines of one card number becomes that card, and the run
     // of buttons of the foot becomes their row.
     let mut children: Vec<cosmic::Element<'a, Clicked>> = Vec::new();
-    let mut open: Option<(usize, Vec<(cosmic::Element<'a, Clicked>, Clicked)>)> = None;
+    let mut open: Option<(usize, Vec<CardLine<'a>>)> = None;
     let mut buttons: Vec<cosmic::Element<'a, Clicked>> = Vec::new();
     for part in parts {
         if !matches!(part, Part::Line(..)) {
