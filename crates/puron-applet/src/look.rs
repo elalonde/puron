@@ -7,9 +7,12 @@
 //!
 //! A plan never holds a color, only a role, so that the same plan is
 //! drawn in light colors on a dark theme and in dark colors on a light
-//! one. Only `color` reads colors from the theme; every widget of the
-//! pages that is not in the theme's default text color gets its color
-//! from it.
+//! one. `color` turns each role into a color of the theme, and every
+//! widget of the pages that is drawn in a role gets its color from it.
+//! The pill is the one exception: `pill` and `pill_state` take its card
+//! color in each state, its text color and the focus ring's accent from
+//! the theme's container component and accent, so that a pill matches
+//! the cards it sits on in every theme.
 
 use cosmic::iced::alignment::{Horizontal, Vertical};
 use cosmic::iced::widget::svg;

@@ -276,7 +276,11 @@ fn c_applet_popup_58__readings() {
     });
 }
 
-/// See `c_applet_popup_58__readings`: the five cards of the Settings page.
+/// The five cards of the Settings page, twenty items in all, drawn at the
+/// narrowest and the widest popup: each card of n rows has n − 1 dividers
+/// and no other, each 1 px high and between its two rows, starting 14 px
+/// right of the card's left edge, at the labels, and ending 12 px left of
+/// its right edge.
 #[test]
 fn c_applet_popup_58__settings() {
     puron_testkit::limit("C-applet.popup-58", LIMIT, || {
@@ -300,8 +304,12 @@ fn c_applet_popup_58__settings() {
     });
 }
 
-/// See `c_applet_popup_58__readings`: the three cards of the About page,
-/// the facts, the sources and the links.
+/// The three cards of the About page, the facts, the sources and the
+/// links, of three, five and four rows, drawn at the narrowest and the
+/// widest popup: each card of n rows has n − 1 dividers and no other,
+/// each 1 px high and between its two rows, starting 14 px right of the
+/// card's left edge, at the labels, and ending 12 px left of its right
+/// edge.
 #[test]
 fn c_applet_popup_58__about() {
     puron_testkit::limit("C-applet.popup-58", LIMIT, || {
@@ -443,47 +451,65 @@ fn c_applet_popup_59__style() {
     });
 }
 
-/// Set `limits` of heat.json in Fahrenheit, drawn at the widest popup:
-/// each chip ends 14 px left of its card's right edge, where a value
-/// without a chip ends; its text lies 7 px inside it at both sides; it is
-/// at most 64 px wide, so it stays in the value's column; and it shares
-/// its line name's vertical center.
+/// Set `limits` of heat.json in Fahrenheit, once with whole degrees and
+/// once with decimals, so that a value has up to seven characters, drawn
+/// at the widest popup: each chip ends 14 px left of its card's right
+/// edge, where a value without a chip ends; its text lies 7 px inside it
+/// at both sides; it is no wider than the value width that the popup's
+/// width counts for its line, whatever face the host draws the semibold
+/// text in, so the line's name loses no room to it; and it shares its
+/// line name's vertical center.
 #[test]
 fn c_applet_popup_59__bounds() {
     puron_testkit::limit("C-applet.popup-59", LIMIT, || {
         common::start_in_english();
         let raw = readings("heat.json", "limits");
-        let plan = plan_of(&lay(&raw, &fahrenheit(), &[]), &[]);
-        let mut s = sim(popup::view(&plan), popup::MAX_WIDTH);
-        let mut chips = 0;
-        for (i, e) in plan.entries.iter().enumerate() {
-            let Drawn::Line(l) = e else { continue };
-            if !l.chip {
-                continue;
+        let decimals = Settings {
+            show_decimals: true,
+            ..fahrenheit()
+        };
+        for settings in [fahrenheit(), decimals] {
+            let plan = plan_of(&lay(&raw, &settings, &[]), &[]);
+            let mut s = sim(popup::view(&plan), popup::MAX_WIDTH);
+            let mut chips = 0;
+            for (i, e) in plan.entries.iter().enumerate() {
+                let Drawn::Line(l) = e else { continue };
+                if !l.chip {
+                    continue;
+                }
+                chips += 1;
+                let card = rect(&mut s, popup::card_id(l.card));
+                let chip = rect(&mut s, popup::element_id(i, "value"));
+                let text = rect(&mut s, popup::element_id(i, "value-text"));
+                let name = rect(&mut s, popup::element_id(i, "name"));
+                let what = format!(
+                    "decimals {}: {} {}",
+                    settings.show_decimals, l.text, l.value
+                );
+                assert!(
+                    near(right(&chip), right(&card) - 14.0),
+                    "{what}: chip {chip:?} in card {card:?}"
+                );
+                assert!(
+                    near(text.x - chip.x, 7.0) && near(right(&chip) - right(&text), 7.0),
+                    "{what}: text {text:?} in chip {chip:?}"
+                );
+                let room = popup::value_width(l);
+                assert!(
+                    chip.width <= room + TOL,
+                    "{what}: chip {chip:?} wider than its value width {room}"
+                );
+                assert!(
+                    (chip.center().y - name.center().y).abs() <= 1.0,
+                    "{what}: chip {chip:?} and name {name:?} off center"
+                );
             }
-            chips += 1;
-            let card = rect(&mut s, popup::card_id(l.card));
-            let chip = rect(&mut s, popup::element_id(i, "value"));
-            let text = rect(&mut s, popup::element_id(i, "value-text"));
-            let name = rect(&mut s, popup::element_id(i, "name"));
             assert!(
-                near(right(&chip), right(&card) - 14.0),
-                "{}: chip {chip:?} in card {card:?}",
-                l.text
-            );
-            assert!(
-                near(text.x - chip.x, 7.0) && near(right(&chip) - right(&text), 7.0),
-                "{}: text {text:?} in chip {chip:?}",
-                l.text
-            );
-            assert!(chip.width <= 64.0 + TOL, "{}: chip {chip:?}", l.text);
-            assert!(
-                (chip.center().y - name.center().y).abs() <= 1.0,
-                "{}: chip {chip:?} and name {name:?} off center",
-                l.text
+                chips >= 20,
+                "decimals {}: only {chips} chips drawn",
+                settings.show_decimals
             );
         }
-        assert!(chips >= 20, "only {chips} chips drawn");
     });
 }
 

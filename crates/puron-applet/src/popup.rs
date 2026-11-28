@@ -369,8 +369,9 @@ fn section_role(section: Section) -> Role {
 
 /// The color of the icon of a device of kind `kind`. The CPU, the GPU and
 /// the drive have the colors of the Settings sections that show the same
-/// icons, the CPU the user's accent; the two network cards share a green and the memory module the
-/// drive's indigo, and are told apart by their icons. A device that Puron
+/// icons, the CPU the user's accent; the two network cards share a green
+/// and the memory module the drive's indigo, and are told apart by their
+/// icons. A device that Puron
 /// does not tell apart is grey. A device heading never has the kind of a
 /// fan, a voltage or a power reading, which have no heading.
 fn kind_role(kind: IconKind) -> Role {
@@ -478,25 +479,39 @@ fn heading_text(heading: &Heading) -> String {
 /// the side padding at both ends, but never less than [`WIDTH`] or more
 /// than [`MAX_WIDTH`].
 pub fn width(menu: &Menu, icon_size: u16) -> f32 {
-    fit_width(
+    fit(
         menu,
         icon_size,
         2.0 * f32::from(PAGE_SIDE_PADDING),
         &measure,
+        &measure_chip,
     )
 }
 
 /// The computation of [`width`], with the entry's horizontal padding and
-/// the text measure as parameters. A line counts its padding in the card
-/// at both sides, check slot, name, gap and value (at least
-/// [`VALUE_ROOM`]; a value on a chip with the chip's padding at both
-/// sides); a section heading its tile, gap and text; a device heading its
-/// indent, icon, gap and text, measured at the size of a line's text,
-/// which is larger than the name's own, so the width is enough. The
-/// separators, the message and the two buttons of the foot do not count.
-/// Nothing depends on `icon_size` any more, since a section's icon has a
-/// fixed size in its tile.
+/// the text measure as parameters. The one measure serves the texts of
+/// both weights, the plain text and a chip's semibold text, so that a
+/// test can count every text with one simple rule. A line counts its
+/// padding in the card at both sides, check slot, name, gap and value
+/// (its [`value_width`]); a section heading its tile, gap and text; a
+/// device heading its indent, icon, gap and text, measured at the size of
+/// a line's text, which is larger than the name's own, so the width is
+/// enough. The separators, the message and the two buttons of the foot do
+/// not count. Nothing depends on `icon_size` any more, since a section's
+/// icon has a fixed size in its tile.
 pub fn fit_width(menu: &Menu, icon_size: u16, padding: f32, measure: &dyn Fn(&str) -> f32) -> f32 {
+    fit(menu, icon_size, padding, measure, measure)
+}
+
+/// The computation of [`fit_width`], with a measure of the plain text and
+/// one of a chip's text.
+fn fit(
+    menu: &Menu,
+    icon_size: u16,
+    padding: f32,
+    plain: &dyn Fn(&str) -> f32,
+    chip: &dyn Fn(&str) -> f32,
+) -> f32 {
     let widest = plan(menu, &[], icon_size)
         .entries
         .iter()
@@ -504,14 +519,14 @@ pub fn fit_width(menu: &Menu, icon_size: u16, padding: f32, measure: &dyn Fn(&st
             Drawn::Line(l) => {
                 LINE_PADDING_LEFT
                     + CHECK_SLOT
-                    + measure(&l.text)
+                    + plain(&l.text)
                     + NAME_GAP
-                    + (measure(&l.value) + chip_padding(l)).max(VALUE_ROOM)
+                    + value_term(l, plain, chip)
                     + LINE_PADDING_RIGHT
             }
-            Drawn::Section { text, .. } => look::TILE + look::TILE_GAP + measure(text),
+            Drawn::Section { text, .. } => look::TILE + look::TILE_GAP + plain(text),
             Drawn::Device { text, .. } => {
-                DEVICE_INDENT + f32::from(DEVICE_ICON) + DEVICE_GAP + measure(text)
+                DEVICE_INDENT + f32::from(DEVICE_ICON) + DEVICE_GAP + plain(text)
             }
             _ => 0.0,
         })
@@ -519,26 +534,56 @@ pub fn fit_width(menu: &Menu, icon_size: u16, padding: f32, measure: &dyn Fn(&st
     (padding + widest).clamp(WIDTH, MAX_WIDTH)
 }
 
-/// The width in px that the chip of `line` adds to its value's text: its
-/// padding at both sides, or nothing for a value with no chip.
-fn chip_padding(line: &Line) -> f32 {
-    if line.chip {
-        2.0 * look::CHIP_PADDING_X
+/// The width in px that the value of `line` takes in its row, at least
+/// [`VALUE_ROOM`]. A value on a chip is measured in the chip's semibold
+/// font, plus the chip's padding at both sides, so the count is the width
+/// that the chip is drawn at; a host whose semibold face is wider than
+/// the regular one would otherwise draw the chip wider than the room the
+/// popup leaves for it.
+pub fn value_width(line: &Line) -> f32 {
+    value_term(line, &measure, &measure_chip)
+}
+
+/// The one computation of a line's value width, for [`fit`] and
+/// [`value_width`], so that the two cannot count a value differently.
+fn value_term(line: &Line, plain: &dyn Fn(&str) -> f32, chip: &dyn Fn(&str) -> f32) -> f32 {
+    let w = if line.chip {
+        chip(&line.value) + 2.0 * look::CHIP_PADDING_X
     } else {
-        0.0
-    }
+        plain(&line.value)
+    };
+    w.max(VALUE_ROOM)
+}
+
+/// The font of a chip's text: the default font in its semibold weight.
+/// The drawing and the measure both take it from here, so the counted
+/// width cannot part from the drawn one.
+fn chip_font() -> cosmic::iced::Font {
+    cosmic::font::semibold()
 }
 
 /// The width in px of `content` on one line, in the default font at
 /// [`TEXT_SIZE`].
 fn measure(content: &str) -> f32 {
+    measure_in(content, cosmic::font::default())
+}
+
+/// The width in px of `content` on one line, in a chip's font at
+/// [`TEXT_SIZE`].
+fn measure_chip(content: &str) -> f32 {
+    measure_in(content, chip_font())
+}
+
+/// The width in px of `content` on one line in `font` at [`TEXT_SIZE`],
+/// laid out as the text widget lays it out.
+fn measure_in(content: &str, font: cosmic::iced::Font) -> f32 {
     type Paragraph = <cosmic::Renderer as advanced_text::Renderer>::Paragraph;
     Paragraph::with_text(advanced_text::Text {
         content,
         bounds: Size::INFINITE,
         size: Pixels(TEXT_SIZE),
         line_height: advanced_text::LineHeight::default(),
-        font: cosmic::font::default(),
+        font,
         align_x: advanced_text::Alignment::Default,
         align_y: Vertical::Top,
         shaping: advanced_text::Shaping::Advanced,
@@ -693,7 +738,7 @@ fn value_view<'a>(index: usize, l: &Line) -> cosmic::Element<'a, Clicked> {
     }
     let role = l.value_role;
     let t = text(l.value.clone())
-        .font(cosmic::font::semibold())
+        .font(chip_font())
         .wrapping(Wrapping::None);
     container(container(look::in_role(t, role)).id(element_id(index, "value-text")))
         .id(element_id(index, "value"))
