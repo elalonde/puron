@@ -42,6 +42,23 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.8.0" date="2026-11-28T12:00:00Z">
+      <description>
+        <p>Changed</p>
+        <ul>
+          <li>The three pages of the popup have a refined look. A temperature that runs warm or hot now sits on a small chip in its color, so that its state shows by shape as well as by color, and a reading with no value shows a grey "N/A". The sections of the readings are set apart by space instead of lines, and each device's name is a small grey heading above its card. The dividers inside a card start at the text of its rows instead of crossing the whole card.</li>
+          <li>"Settings" and "About" at the foot of the popup are now two rounded buttons side by side, and "Back" on the Settings and About pages is a small rounded button.</li>
+          <li>On the About page, the version sits in a small pill, and a colored dot stands before the state of each sensor source.</li>
+          <li>The CPU, the tile of the Temperature section and the tile of the Settings section "Generic Sensor Providers" now take the desktop's accent color instead of orange. Every color still comes from the desktop theme, so that a light and a dark theme both work.</li>
+        </ul>
+        <p>Fixed</p>
+        <ul>
+          <li>When the poll interval field on the Settings page was emptied and the page was then left, Puron stored 1 second and polled every second. An emptied field now keeps the old value, and the field shows it again.</li>
+          <li>With an icon theme that lacks one of Puron's icons, a tile or a button in the popup could show a different icon in its place. That place now stays empty instead of showing a wrong icon.</li>
+          <li>A software center showed each release one day early in time zones west of UTC. Each release now carries its date at noon UTC, so that it shows on the day the release was made.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.7.0" date="2026-11-23T12:00:00Z">
       <description>
         <p>Added</p>

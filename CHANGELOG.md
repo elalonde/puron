@@ -4,6 +4,32 @@ The notable changes of each Puron release. Versions follow
 [Semantic Versioning](https://semver.org/), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.8.0] - 2026-11-28
+
+### Changed
+
+- The three pages of the popup have a refined look. A temperature that runs warm or hot now sits on a small chip in
+  its color, so that its state shows by shape as well as by color, and a reading with no value shows a grey "N/A".
+  The sections of the readings are set apart by space instead of lines, and each device's name is a small grey
+  heading above its card. The dividers inside a card start at the text of its rows instead of crossing the whole
+  card.
+- "Settings" and "About" at the foot of the popup are now two rounded buttons side by side, and "Back" on the Settings
+  and About pages is a small rounded button.
+- On the About page, the version sits in a small pill, and a colored dot stands before the state of each sensor
+  source.
+- The CPU, the tile of the Temperature section and the tile of the Settings section "Generic Sensor Providers" now
+  take the desktop's accent color instead of orange. Every color still comes from the desktop theme, so that a light
+  and a dark theme both work.
+
+### Fixed
+
+- When the poll interval field on the Settings page was emptied and the page was then left, Puron stored 1 second and
+  polled every second. An emptied field now keeps the old value, and the field shows it again.
+- With an icon theme that lacks one of Puron's icons, a tile or a button in the popup could show a different icon in
+  its place. That place now stays empty instead of showing a wrong icon.
+- A software center showed each release one day early in time zones west of UTC. Each release now carries its date
+  at noon UTC, so that it shows on the day the release was made.
+
 ## [1.7.0] - 2026-11-23
 
 ### Added

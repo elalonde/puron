@@ -1,3 +1,9 @@
+puron (1.8.0) unstable; urgency=medium
+
+  * Release 1.8.0. The changes are in CHANGELOG.md of the source.
+
+ -- elalonde <eric@lalonde.com>  Sat, 28 Nov 2026 12:00:00 +0000
+
 puron (1.7.0) unstable; urgency=medium
 
   * Release 1.7.0. The changes are in CHANGELOG.md of the source.
