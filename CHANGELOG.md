@@ -4,6 +4,40 @@ The notable changes of each Puron release. Versions follow
 [Semantic Versioning](https://semver.org/), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.0] - 2026-12-01
+
+### Added
+
+- Each pinned temperature on the panel button has a short label between its icon and its value that names its kind of
+  device, such as "CPU 45°C". The labels are CPU, GPU, NVMe, Drive, Wi-Fi, LAN and RAM. A fan, voltage or power value
+  has no label, since its unit and its icon already say what it is. The switch "Show Label on Panel" in Display Options
+  on the Settings page turns the labels on and off; it is on by default. On a vertical panel or dock, each label sits on
+  its own line between the icon and the value.
+- Hovering a pinned value on the panel button shows a tooltip with the name of its device as the popup writes it,
+  followed by the reading's line in the popup. A fan, voltage or power value shows its line alone. The tooltip shows
+  whether the labels are on or off.
+- When two pinned values would have the same label, each label adds the first fact that tells them apart: the CPU
+  socket ("CPU P0"), a group's Maximum line ("CPU Max"), the graphics card's vendor ("GPU AMD"), the drive size when
+  the model name ends in one ("NVMe 1TB"), or the CPU core ("CPU core 3"). When no fact tells them apart, such as for
+  two drives of one model, a small number in the order of the panel sits on the corner of each one's icon; with the
+  icons off, the number follows the label ("NVMe 1").
+- Restore Defaults, in a new card "Defaults" at the end of the Settings page, sets every Puron setting and the pinned
+  readings back to those of a new install. Its button "Restore…" first asks, in the same card, whether to go on, and
+  "Cancel" changes nothing. The Settings page stays open and shows the restored values at once.
+
+### Changed
+
+- The boxes of the values on the panel button keep their widths when a setting changes, so the panel jumps less: a
+  change of the decimals, of showing or hiding a unit, of the panel or dock text size or of any other setting keeps
+  each box's digits, at the new size. A box becomes narrow again only when the temperature unit changes, when the
+  sensor leaves the panel button, when Restore Defaults runs, or when Puron starts.
+- With the labels on, each value sits at the left of its box, so the gap after its label stays the same whatever the
+  value; the popup keeps its values at the right. With the switch "Show Label on Panel" off, the panel button looks as
+  in 1.8.0.
+- Updated dependencies, among them url 2.5.9, which fixes a stack overflow (RUSTSEC-2026-0592).
+- The new texts are translated into German, Spanish, French, Italian, Brazilian Portuguese and Swedish. These new texts
+  are machine-assisted; corrections are welcome.
+
 ## [1.8.0] - 2026-11-28
 
 ### Changed
