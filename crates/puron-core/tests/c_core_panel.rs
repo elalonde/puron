@@ -1406,8 +1406,16 @@ fn c_core_panel_38() {
                 _ if r.key.starts_with("nvme-pci-0300/") => Some(("2000GB", "2.TB")),
                 _ => None,
             };
+            // The heading is the first `device_chars` characters of the
+            // name, so the count moves with the model's last word.
             if let Some((old, new)) = model_end {
                 *name = name.replace(old, new);
+                if let Some(device) = r.device.as_mut() {
+                    *device = device.replace(old, new);
+                }
+                if r.device_chars > 0 {
+                    r.device_chars = r.device_chars + new.len() - old.len();
+                }
             }
         }
         let pins = any_ids(&raw, &THREE_DRIVES);
