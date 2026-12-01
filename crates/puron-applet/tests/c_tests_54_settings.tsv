@@ -3,6 +3,7 @@ separator		none
 section	Display Options	none
 item 1	Poll Sensors Every (sec)	typed, enter, focus lost, plus, minus poll_interval_secs
 item 2	Show Icon on Panel	switch show_panel_icons
+item 2a	Show Label on Panel	switch show_panel_labels
 item 3	Panel Text Size | Text size when Puron is on a panel | Match panel size | 10 px | 12 px | 14 px | 16 px | 18 px | 20 px | 24 px	list panel_text_size
 item 4	Dock Text Size | Text size when Puron is on a dock | Match dock size | 10 px | 12 px | 14 px | 16 px | 18 px | 20 px | 24 px	list dock_text_size
 item 5	Temperature Unit | °C | °F	list temperature_unit

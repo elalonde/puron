@@ -57,11 +57,24 @@ fn text(number: &str, unit: Option<Unit>) -> Text {
 }
 
 /// The message IDs with their English texts, from the testkit's
-/// `fixtures/loc/en.tsv`, which must hold 70 entries.
+/// `fixtures/loc/en.tsv`, which must hold 74 entries.
 fn english() -> Vec<(String, String)> {
     let e = loc::english();
-    assert_eq!(e.len(), 70, "70 entries in en.tsv");
+    assert_eq!(e.len(), 74, "74 entries in en.tsv");
     e
+}
+
+/// The text of entry `id` as the applet shows it, with `en`, its English
+/// text from `english()`, written the same way. The one entry that takes
+/// an argument, the core number of a kind label, is given the number 3:
+/// without its argument the entry cannot be formatted, and `i18n::text`
+/// then gives the English text whatever the catalog holds.
+fn shown_text(id: &str, en: &str) -> (String, String) {
+    if !en.contains("{$n}") {
+        return (i18n::text(id), en.to_string());
+    }
+    let args = std::collections::HashMap::from([("n", "3")]);
+    (i18n::loader().get_args(id, args), en.replace("{$n}", "3"))
 }
 
 fn tags(list: &[&str]) -> Vec<LanguageIdentifier> {
@@ -216,7 +229,8 @@ fn c_i18n_7() {
             "eo"
         );
         for (id, en) in english() {
-            assert_eq!(i18n::text(&id), format!("EO {en}"), "{id}");
+            let (got, en) = shown_text(&id, &en);
+            assert_eq!(got, format!("EO {en}"), "{id}");
         }
     });
 }
@@ -234,12 +248,13 @@ fn c_i18n_8() {
             "eo"
         );
         for (id, en) in english() {
+            let (got, en) = shown_text(&id, &en);
             let want = if id == "link-homepage" {
                 "About".to_string()
             } else {
                 format!("EO {en}")
             };
-            assert_eq!(i18n::text(&id), want, "{id}");
+            assert_eq!(got, want, "{id}");
         }
     });
 }
@@ -356,7 +371,7 @@ fn c_i18n_16() {
             "about-package",
         ];
         for (id, en) in english() {
-            let got = i18n::text(&id);
+            let (got, en) = shown_text(&id, &en);
             let want = if faulty.contains(&id.as_str()) {
                 en
             } else {

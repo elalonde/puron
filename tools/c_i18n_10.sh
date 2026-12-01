@@ -21,7 +21,7 @@ rc=$?
 cat "$tmp/out"
 cat > "$tmp/want" << 'EOF'
 translation de-AT: not UTF-8, shown in English
-translation eo: 3 of 70 entries, 2 unknown, 3 lines that do not parse
+translation eo: 3 of 74 entries, 2 unknown, 3 lines that do not parse
 translation eo_bad: ignored, the folder name is not a language tag such as de or pt-BR
 EOF
 grep -E '^translation (de-AT|eo|eo_bad):' "$tmp/out" > "$tmp/got"

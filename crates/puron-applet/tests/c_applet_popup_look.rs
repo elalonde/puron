@@ -372,8 +372,11 @@ fn lines(input: &settings::Input) -> Vec<(usize, String, Role)> {
     settings::plan(input)
         .items()
         .iter()
-        .enumerate()
-        .filter_map(|(i, it)| it.state.as_ref().map(|s| (i + 1, s.text.clone(), s.role)))
+        .filter_map(|it| {
+            it.state
+                .as_ref()
+                .map(|s| (it.number, s.text.clone(), s.role))
+        })
         .collect()
 }
 
@@ -574,7 +577,7 @@ fn c_applet_popup_48() {
         common::start_in_english();
         let plan = settings_plan();
         let mut s = sim(settings::view(&plan), popup::MAX_WIDTH);
-        let mut n = 0;
+        let mut count = 0;
         for (k, sec) in plan.sections().iter().enumerate() {
             let k = k + 1;
             let tile = rect(&mut s, settings::id(format!("tile-{k}")));
@@ -608,9 +611,11 @@ fn c_applet_popup_48() {
                 "section {k}: card {card:?} above tile end {tile:?}"
             );
             for item in &sec.items {
-                n += 1;
-                let r = rect(&mut s, settings::id(format!("item-{n}")));
-                assert!(inside(r, card), "item {n} {r:?} outside card {card:?}");
+                count += 1;
+                let n = item.number;
+                let name = settings::item_name(n);
+                let r = rect(&mut s, settings::id(format!("item-{name}")));
+                assert!(inside(r, card), "item {name} {r:?} outside card {card:?}");
                 let label = if item.state.is_some() {
                     rect(&mut s, settings::id(format!("label-{n}")))
                 } else {
@@ -636,7 +641,7 @@ fn c_applet_popup_48() {
                 }
             }
         }
-        assert_eq!(n, 20, "items");
+        assert_eq!(count, 21, "items");
     });
 }
 

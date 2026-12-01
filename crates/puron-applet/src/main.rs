@@ -30,7 +30,9 @@ use puron_engine::engine::Engine;
 /// The libcosmic application's messages: a new view from the event loop,
 /// a press on the panel button, a click in the popup's temperatures, on
 /// its About page or on its Settings page, the popup window closed by the
-/// compositor, and a text from the event loop to put on the clipboard.
+/// compositor, a text from the event loop to put on the clipboard, and a
+/// request of a panel item's hover text to open or close its tooltip
+/// surface, which libcosmic carries out.
 #[derive(Clone, Debug)]
 enum Msg {
     View(Box<View>),
@@ -40,6 +42,7 @@ enum Msg {
     AboutClicked(about::Clicked),
     SettingsClicked(settings::Clicked),
     Copy(String),
+    Surface(cosmic::surface::Action<Msg>),
 }
 
 /// What the event loop sends to the toolkit: a new view after each
@@ -218,6 +221,9 @@ impl cosmic::Application for Applet {
             // A clipboard that cannot be written leaves nothing to show:
             // the page stays as it is.
             Msg::Copy(text) => return cosmic::iced::clipboard::write(text),
+            Msg::Surface(action) => {
+                return cosmic::task::message(cosmic::Action::Surface(action));
+            }
         }
         Task::none()
     }
@@ -226,7 +232,12 @@ impl cosmic::Application for Applet {
         let ctx = &self.core.applet;
         let place = panel::Place::of(ctx);
         let plan = self.view.panel_plan(&place);
-        let b = panel::button(&plan, &place, Msg::Toggle);
+        let hovering = panel::Hovering {
+            context: ctx,
+            popup_open: self.popup_id.is_some(),
+            on_surface: Msg::Surface,
+        };
+        let b = panel::button(&plan, &place, Msg::Toggle, &hovering);
         ctx.autosize_window(b).into()
     }
 

@@ -57,6 +57,21 @@ pub struct ShownLine {
     pub default: bool,
     /// The icon that the panel shows for the line (see [`icon_kind`]).
     pub kind: IconKind,
+    /// What the panel can use to tell this line apart from another of the
+    /// same kind of device; the popup does not show it.
+    pub facts: Facts,
+}
+
+/// Facts about a CPU line that only the raw readings hold. The panel
+/// adds one of them to a short device name such as "CPU" when two pinned
+/// lines would otherwise read the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// The number of the CPU package that the line reads as a whole, such
+    /// as 1 for the kernel label `Package id 1`.
+    pub package: Option<u64>,
+    /// The digits of a single core's kernel label `Core N`, as written.
+    pub core: Option<String>,
 }
 
 impl ShownLine {
@@ -334,6 +349,7 @@ pub fn shown(raw: &[RawReading], settings: &Settings) -> Shown {
             value: row.value,
             kind: class_kind(row.class),
             default: false,
+            facts: Facts::default(),
         })
         .collect();
     Shown {
@@ -422,7 +438,7 @@ fn devices(temperatures: Vec<(Row, String)>, raw: &[RawReading]) -> Vec<Device> 
                 _ => 3,
             };
             let device = match group {
-                Group::Cpu => cpu_device(members, &roles),
+                Group::Cpu => cpu_device(members, &roles, raw),
                 _ => other_device(&group, members, &composites),
             };
             (kind, device)
@@ -451,6 +467,7 @@ fn line(pair: &(Row, String), name: String, word: Option<LineWord>, default: boo
         value: row.value,
         default,
         kind: row_kind(row),
+        facts: Facts::default(),
     }
 }
 
@@ -474,6 +491,7 @@ fn maximum_line(group: &Group, members: &[(Row, String)], default: bool) -> Opti
         word: Some(LineWord::Maximum),
         value: summary::highest(members.iter().map(|(row, _)| row.value)),
         default,
+        facts: Facts::default(),
     })
 }
 
@@ -525,7 +543,7 @@ fn row_kind(row: &Row) -> IconKind {
 /// exact and case-sensitive, because a looser test would also catch chips
 /// of other drivers whose names only start or end alike, such as
 /// `ixgbevf`.
-fn chip_kind(chip: &str) -> IconKind {
+pub(crate) fn chip_kind(chip: &str) -> IconKind {
     let prefix = chip.split('-').next().unwrap_or(chip);
     let wifi = prefix == "iwlwifi"
         || prefix.starts_with("iwlwifi_")
@@ -559,7 +577,11 @@ fn is_mediatek_phy(prefix: &str) -> bool {
 /// The default line is the lowest-numbered package, else the board's
 /// reading. A group with one reading has no default line; in a larger
 /// group with neither, the Maximum line is the default.
-fn cpu_device(members: Vec<(Row, String)>, roles: &[(String, CpuRole)]) -> Device {
+fn cpu_device(
+    members: Vec<(Row, String)>,
+    roles: &[(String, CpuRole)],
+    raw: &[RawReading],
+) -> Device {
     let role_of = |pair: &(Row, String)| role(&pair.0, roles);
     let package = |pair: &(Row, String)| match role_of(pair) {
         Some(CpuRole::Package(n)) => Some(n),
@@ -585,12 +607,19 @@ fn cpu_device(members: Vec<(Row, String)>, roles: &[(String, CpuRole)]) -> Devic
             let row = &members[i].0;
             let configured = row.device_chars == 0;
             let word = (configured && package(&members[i]).is_some()).then_some(LineWord::Package);
-            line(
+            let mut l = line(
                 &members[i],
                 rows::chip_line_name(row),
                 word,
                 Some(i) == default_at,
-            )
+            );
+            l.facts = Facts {
+                package: package(&members[i]),
+                core: (role_of(&members[i]) == Some(CpuRole::Part))
+                    .then(|| core_number(row, raw))
+                    .flatten(),
+            };
+            l
         })
         .collect();
     // Every line of the CPU group shows the CPU, whatever its chip: the
@@ -603,6 +632,19 @@ fn cpu_device(members: Vec<(Row, String)>, roles: &[(String, CpuRole)]) -> Devic
         heading: Heading::Cpu,
         lines,
     }
+}
+
+/// The digits of an lm-sensors row whose kernel label is `Core`, one
+/// space and digits, such as `3` for `Core 3`. The kernel label is read,
+/// not the shown name, so a name set in the lm-sensors configuration
+/// changes nothing.
+fn core_number(row: &Row, raw: &[RawReading]) -> Option<String> {
+    let reading = raw
+        .iter()
+        .find(|r| r.provider == Provider::LmSensors && r.key == row.key)?;
+    let digits = reading.kernel_label.as_deref()?.strip_prefix("Core ")?;
+    let all_digits = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    all_digits.then(|| digits.to_string())
 }
 
 /// The heading of a device: the configured label of its Composite

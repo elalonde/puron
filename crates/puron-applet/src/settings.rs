@@ -107,6 +107,8 @@ pub enum Kind {
 /// One row of a section: a label and the control that edits one setting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
+    /// The item's number, which its messages carry (see `LABELS_ITEM`).
+    pub number: usize,
     pub label: String,
     pub control: Kind,
     /// The settings key the control stores (one of `puron_config::KEYS`).
@@ -227,10 +229,40 @@ pub enum Clicked {
     Edit(Edit),
 }
 
+/// The number of the item "Show Label on Panel". It came after the other
+/// twenty, so it has the next free number, although it is shown third,
+/// right after "Show Icon on Panel"; its name on the page is `2a`. The
+/// other items keep the numbers they always had.
+pub const LABELS_ITEM: usize = 21;
+
+/// The name of item `item` in widget IDs: its number, or `2a` for
+/// `LABELS_ITEM`, the item that is shown after item 2.
+pub fn item_name(item: usize) -> String {
+    if item == LABELS_ITEM {
+        "2a".to_string()
+    } else {
+        item.to_string()
+    }
+}
+
+/// The item numbers of a section whose first and last item are `first`
+/// and `last`, in the order they are shown: `LABELS_ITEM` right after
+/// item 2.
+fn section_items(first: usize, last: usize) -> Vec<usize> {
+    let mut items = Vec::new();
+    for item in first..=last {
+        items.push(item);
+        if item == 2 {
+            items.push(LABELS_ITEM);
+        }
+    }
+    items
+}
+
 /// The settings key of each item: entry `n - 1` belongs to item `n`.
 /// `debug_logging` and `pinned` have no item; the page does not edit
 /// them.
-pub const KEYS: [&str; 20] = [
+pub const KEYS: [&str; 21] = [
     puron_config::POLL_INTERVAL_SECS,
     puron_config::SHOW_PANEL_ICONS,
     puron_config::PANEL_TEXT_SIZE,
@@ -251,6 +283,7 @@ pub const KEYS: [&str; 20] = [
     puron_config::SHOW_ROTATION_RATE,
     puron_config::SHOW_VOLTAGE,
     puron_config::SHOW_POWER,
+    puron_config::SHOW_PANEL_LABELS,
 ];
 
 /// The five sections, as the first and last item number of each. `heading`
@@ -341,6 +374,7 @@ fn label(item: usize) -> String {
     match item {
         1 => fl!("label-poll"),
         2 => fl!("label-panel-icons"),
+        LABELS_ITEM => fl!("label-panel-labels"),
         3 => fl!("label-panel-text-size"),
         4 => fl!("label-dock-text-size"),
         5 => fl!("label-temp-unit"),
@@ -414,6 +448,7 @@ fn unit_items() -> Vec<String> {
 fn switch(s: &mut Settings, item: usize) -> Option<&mut bool> {
     Some(match item {
         2 => &mut s.show_panel_icons,
+        LABELS_ITEM => &mut s.show_panel_labels,
         6 => &mut s.show_temperature_unit,
         7 => &mut s.show_rotation_rate_unit,
         8 => &mut s.show_voltage_unit,
@@ -630,7 +665,8 @@ pub fn plan(input: &Input) -> Plan {
         entries.push(Entry::Notice(fl!("notice-store-failed")));
     }
     for (s, &(first, last)) in SECTIONS.iter().enumerate() {
-        let items = (first..=last)
+        let items = section_items(first, last)
+            .into_iter()
             .map(|item| {
                 let control = match item {
                     1 => {
@@ -664,6 +700,7 @@ pub fn plan(input: &Input) -> Plan {
                     _ => Kind::Switch(*switch(&mut shown, item).expect("a switch")),
                 };
                 Item {
+                    number: item,
                     label: label(item),
                     control,
                     key: KEYS[item - 1],
@@ -781,7 +818,9 @@ fn control<'a>(n: usize, c: &'a Kind) -> cosmic::Element<'a, Clicked> {
         })
         .into(),
     };
-    container(widget).id(id(format!("control-{n}"))).into()
+    container(widget)
+        .id(id(format!("control-{}", item_name(n))))
+        .into()
 }
 
 /// The padding in px of an item inside its section's card: 6 at the top
@@ -851,7 +890,6 @@ fn label_block<'a>(n: usize, label: &'a str, state: &StateLine) -> cosmic::Eleme
 /// for its row wraps. libcosmic's switches already take the theme's accent
 /// color when on.
 pub fn view<'a>(plan: &'a Plan) -> cosmic::Element<'a, Clicked> {
-    let mut n = 0;
     let mut s = 0;
     let mut children: Vec<cosmic::Element<'a, Clicked>> = Vec::new();
     let mut below: Vec<cosmic::Element<'a, Clicked>> = Vec::new();
@@ -888,7 +926,10 @@ pub fn view<'a>(plan: &'a Plan) -> cosmic::Element<'a, Clicked> {
             Entry::Section(sec) => {
                 s += 1;
                 let items = sec.items.iter().map(|it| {
-                    n += 1;
+                    // The item's own number, not its place: "Show Label on
+                    // Panel" is shown third but keeps its own number, so
+                    // that every other item keeps its messages and IDs.
+                    let n = it.number;
                     let row = match &it.state {
                         None => settings::item::builder(it.label.as_str())
                             .control(control(n, &it.control)),
@@ -897,8 +938,9 @@ pub fn view<'a>(plan: &'a Plan) -> cosmic::Element<'a, Clicked> {
                             control(n, &it.control),
                         ]),
                     };
-                    let item: cosmic::Element<'a, Clicked> =
-                        container(row).id(id(format!("item-{n}"))).into();
+                    let item: cosmic::Element<'a, Clicked> = container(row)
+                        .id(id(format!("item-{}", item_name(n))))
+                        .into();
                     match &it.tooltip {
                         // The tooltip covers the whole item row, at
                         // libcosmic's default position.

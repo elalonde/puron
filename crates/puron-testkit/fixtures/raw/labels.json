@@ -1,0 +1,108 @@
+{
+  "sockets": [
+    {
+      "provider": "lm-sensors",
+      "position": 0,
+      "kind": "temperature",
+      "chip": "coretemp-isa-0000",
+      "name": "s0",
+      "key": "coretemp-isa-0000/temp1",
+      "value": 50.0,
+      "kernel_label": "Package id 0",
+      "platform": true
+    },
+    {
+      "provider": "lm-sensors",
+      "position": 1,
+      "kind": "temperature",
+      "chip": "coretemp-isa-0000",
+      "name": "c3",
+      "key": "coretemp-isa-0000/temp5",
+      "value": 48.0,
+      "kernel_label": "Core 3",
+      "platform": true
+    },
+    {
+      "provider": "lm-sensors",
+      "position": 2,
+      "kind": "temperature",
+      "chip": "coretemp-isa-0001",
+      "name": "s1",
+      "key": "coretemp-isa-0001/temp1",
+      "value": 52.0,
+      "kernel_label": "Package id 1",
+      "platform": true
+    }
+  ],
+  "drives": [
+    {
+      "provider": "lm-sensors",
+      "position": 0,
+      "kind": "temperature",
+      "chip": "nvme-pci-0100",
+      "name": "Example SSD 100 PRO 1TB n1",
+      "device": "Example SSD 100 PRO 1TB",
+      "key": "nvme-pci-0100/temp1",
+      "value": 40.0,
+      "platform": false,
+      "device_chars": 23
+    },
+    {
+      "provider": "lm-sensors",
+      "position": 1,
+      "kind": "temperature",
+      "chip": "nvme-pci-0200",
+      "name": "Example SSD 100 PRO 1TB n2",
+      "device": "Example SSD 100 PRO 1TB",
+      "key": "nvme-pci-0200/temp1",
+      "value": 41.0,
+      "platform": false,
+      "device_chars": 23
+    },
+    {
+      "provider": "lm-sensors",
+      "position": 2,
+      "kind": "temperature",
+      "chip": "nvme-pci-0300",
+      "name": "WD Blue SN580 2000GB n3",
+      "device": "WD Blue SN580 2000GB",
+      "key": "nvme-pci-0300/temp1",
+      "value": 42.0,
+      "platform": false,
+      "device_chars": 20
+    },
+    {
+      "provider": "lm-sensors",
+      "position": 3,
+      "kind": "temperature",
+      "chip": "nvme-pci-0300",
+      "name": "WD Blue SN580 2000GB n4",
+      "device": "WD Blue SN580 2000GB",
+      "key": "nvme-pci-0300/temp2",
+      "value": 43.0,
+      "kernel_label": "Sensor 1",
+      "platform": false,
+      "device_chars": 20
+    },
+    {
+      "provider": "lm-sensors",
+      "position": 4,
+      "kind": "temperature",
+      "chip": "jc42-i2c-0-18",
+      "name": "m1",
+      "key": "jc42-i2c-0-18/temp1",
+      "value": 45.0,
+      "platform": false
+    },
+    {
+      "provider": "lm-sensors",
+      "position": 5,
+      "kind": "temperature",
+      "chip": "jc42-i2c-0-19",
+      "name": "m2",
+      "key": "jc42-i2c-0-19/temp1",
+      "value": 46.0,
+      "platform": false
+    }
+  ]
+}

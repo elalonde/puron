@@ -12,6 +12,7 @@ fn defaults() -> Settings {
     Settings {
         poll_interval_secs: 5,
         show_panel_icons: true,
+        show_panel_labels: true,
         panel_text_size: TextSize::MatchPanel,
         dock_text_size: TextSize::MatchPanel,
         temperature_unit: TemperatureUnit::Celsius,
@@ -89,6 +90,7 @@ fn c_core_settings_5() {
         let stored = Stored {
             poll_interval_secs: Some(7),
             show_panel_icons: Some(false),
+            show_panel_labels: Some(false),
             panel_text_size: Some(TextSize::Px20),
             dock_text_size: Some(TextSize::Px12),
             temperature_unit: Some(TemperatureUnit::Fahrenheit),
@@ -114,6 +116,7 @@ fn c_core_settings_5() {
         let want = Settings {
             poll_interval_secs: 7,
             show_panel_icons: false,
+            show_panel_labels: false,
             panel_text_size: TextSize::Px20,
             dock_text_size: TextSize::Px12,
             temperature_unit: TemperatureUnit::Fahrenheit,

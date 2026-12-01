@@ -70,3 +70,7 @@ link-about-source = EO Source code
 link-about-issues = EO Report a problem
 link-about-notices = EO Third-party notices
 about-copy = EO Copy details
+label-panel-labels = EO Show Label on Panel
+panel-label-drive = EO Drive
+panel-label-max = EO Max
+panel-label-core = EO core { $n }

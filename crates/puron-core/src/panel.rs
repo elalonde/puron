@@ -15,8 +15,10 @@
 use std::collections::BTreeMap;
 
 use crate::format::{format, Text, TEMPERATURE_DIGITS, VOLTAGE_POWER_DIGITS};
-use crate::menu::{icon_kind, IconKind, Shown};
-use crate::rows::{class_of_identity, Class};
+use crate::menu::{chip_kind, icon_kind, Heading, IconKind, LineWord, Shown, ShownLine};
+use crate::rows::{
+    class_of_identity, Class, Provider, GPU_WORDS, IDENTITY_SEPARATOR, MAXIMUM_WORD,
+};
 use crate::settings::{Settings, TemperatureUnit};
 
 /// The padding in pixels on each side of an item's label when panel icons
@@ -67,6 +69,93 @@ pub struct State {
     /// The settings that the box memory was built under; `None` at
     /// start-up.
     pub box_keys: Option<BoxKeys>,
+    /// The kind label memory: what was last found for each pin to build
+    /// its kind label and its hover text, so that a pin whose line
+    /// disappears keeps both.
+    pub kind_labels: BTreeMap<String, LabelData>,
+}
+
+/// The short name of a kind of device that a pinned temperature shows on
+/// the panel, between its icon and its value, such as "CPU". The panel
+/// writes it; the words that need a translation are its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelKind {
+    Cpu,
+    Gpu,
+    /// A drive read through its NVMe controller.
+    Nvme,
+    /// Any other drive.
+    Drive,
+    Wifi,
+    /// A wired network card.
+    Lan,
+    /// A memory module.
+    Ram,
+}
+
+/// The maker of a GPU, as its driver tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vendor {
+    Amd,
+    Nvidia,
+}
+
+/// Something that can tell apart two pins whose kind labels would read
+/// the same. The variants are in the order in which they are tried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fact {
+    /// The number of the CPU package that the line reads, shown as `P0`.
+    Socket(u64),
+    /// The line is its device's Maximum line.
+    Maximum,
+    Vendor(Vendor),
+    /// The size at the end of a drive's name, as written there (`1TB`).
+    Size(String),
+    /// The number of one CPU core, as its kernel label writes it.
+    Core(String),
+}
+
+impl Fact {
+    /// Whether the fact names the device rather than the line. Such a
+    /// fact is only used when another pin has a fact of its sort too, so
+    /// that a CPU's package line beside its Maximum line reads "CPU", not
+    /// "CPU P0".
+    fn names_device(&self) -> bool {
+        matches!(self, Fact::Socket(_) | Fact::Vendor(_) | Fact::Size(_))
+    }
+
+    fn same_sort(&self, other: &Fact) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// The kind label of one panel item: its kind and at most one fact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KindLabel {
+    pub kind: LabelKind,
+    pub fact: Option<Fact>,
+}
+
+/// The parts of a pin's hover text: the popup's heading of its device
+/// (`None` for a fan, voltage or power line, which has none) and the
+/// popup's name and word of its line, without the default mark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hover {
+    pub heading: Option<Heading>,
+    pub name: String,
+    pub word: Option<LineWord>,
+}
+
+/// What a pin's kind label and hover text are built from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelData {
+    /// `None` for a pin that shows no kind label: a fan, a voltage, a
+    /// power, or a temperature of a device that Puron does not tell
+    /// apart.
+    pub kind: Option<LabelKind>,
+    /// Every fact the pin has, in the order of `Fact`.
+    pub facts: Vec<Fact>,
+    pub hover: Option<Hover>,
 }
 
 /// The settings whose change empties the box memory: only the temperature
@@ -103,6 +192,19 @@ pub struct Panel {
     /// class, such as a text that is no identity: no usual width is known
     /// for it, so its box is as wide as its widest text alone.
     pub boxes: Vec<Option<Text>>,
+    /// Whether the panel shows kind labels (`Settings::show_panel_labels`).
+    pub kind_labels_on: bool,
+    /// The kind label of each item, at the item's index in `items`; all
+    /// `None` while kind labels are off.
+    pub kind_labels: Vec<Option<KindLabel>>,
+    /// The number, from 1, that the panel adds to each item whose kind
+    /// label reads the same as another item's; all `None` while kind
+    /// labels are off.
+    pub indexes: Vec<Option<usize>>,
+    /// The hover text of each item, whether kind labels are on or off.
+    /// `None` for the empty-state item and for a pin whose line has not
+    /// been found since the state was created.
+    pub hovers: Vec<Option<Hover>>,
 }
 
 /// The panel for the pinned list `pinned`, given the popup's lines `shown`
@@ -161,8 +263,13 @@ pub fn panel(shown: &Shown, pinned: &[String], settings: &Settings, state: &Stat
             ..State::default()
         },
         boxes: Vec::new(),
+        kind_labels_on: s.show_panel_labels,
+        kind_labels: Vec::new(),
+        indexes: Vec::new(),
+        hovers: Vec::new(),
     }
     .with_boxes(shown, pinned, s, state)
+    .with_kind_labels(shown, pinned, s, state)
 }
 
 /// The digits before the point that a box of `class` starts with: as many
@@ -279,6 +386,288 @@ impl Panel {
         self.state.box_keys = Some(keys);
         self
     }
+
+    /// Adds the kind labels, the indexes and the hover texts to a panel
+    /// whose items are built, and the kind label memory to its state, from
+    /// the memory of `old`, the state that the previous call returned.
+    fn with_kind_labels(
+        mut self,
+        shown: &Shown,
+        pinned: &[String],
+        settings: &Settings,
+        old: &State,
+    ) -> Panel {
+        // Each pin whose line is found now takes that line's data; the
+        // others keep what was last found for them. Neither panel switch
+        // empties the memory, so a pin that goes missing keeps its label
+        // and its hover text while labels or icons are off.
+        let mut memory = old.kind_labels.clone();
+        for id in pinned {
+            if let Some(line) = shown.line(id) {
+                memory.insert(id.clone(), line_data(shown, line));
+            }
+        }
+        memory.retain(|id, _| pinned.contains(id));
+        let ids = item_identities(shown, pinned, settings);
+        // A pin never found has no memory entry: its kind and the facts
+        // that need no reading come from its identity, so its label shows
+        // from start-up, and it has no hover text.
+        let data: Vec<Option<LabelData>> = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| match (item, ids.get(i)) {
+                (Item::Pin { .. }, Some(id)) => Some(
+                    memory
+                        .get(*id)
+                        .cloned()
+                        .unwrap_or_else(|| identity_data(id)),
+                ),
+                _ => None,
+            })
+            .collect();
+        let labels = choose_facts(&data);
+        let indexes = number_equal_labels(&labels);
+        self.hovers = data
+            .iter()
+            .map(|d| d.as_ref().and_then(|d| d.hover.clone()))
+            .collect();
+        if settings.show_panel_labels {
+            self.kind_labels = labels;
+            self.indexes = indexes;
+        } else {
+            self.kind_labels = vec![None; data.len()];
+            self.indexes = vec![None; data.len()];
+        }
+        self.state.kind_labels = memory;
+        self
+    }
+}
+
+/// The label data of a found line: its kind label kind, its facts and its
+/// hover text.
+fn line_data(shown: &Shown, line: &ShownLine) -> LabelData {
+    // `Shown::line` gives the first line of an identity in popup order,
+    // and the devices come first, so the first device that holds the
+    // identity is the device of that line.
+    let heading = shown
+        .devices
+        .iter()
+        .find(|d| d.lines.iter().any(|l| l.identity == line.identity))
+        .map(|d| d.heading.clone());
+    let kind = match line.kind {
+        IconKind::CpuTemperature => Some(LabelKind::Cpu),
+        IconKind::GpuTemperature => Some(LabelKind::Gpu),
+        IconKind::DriveTemperature if read_through_nvme(&line.identity) => Some(LabelKind::Nvme),
+        IconKind::DriveTemperature => Some(LabelKind::Drive),
+        IconKind::WifiTemperature => Some(LabelKind::Wifi),
+        IconKind::WiredNetworkTemperature => Some(LabelKind::Lan),
+        IconKind::MemoryTemperature => Some(LabelKind::Ram),
+        IconKind::GeneralTemperature | IconKind::Fan | IconKind::Voltage | IconKind::Power => None,
+    };
+    let size = match &heading {
+        Some(Heading::Name(name)) => drive_size(name),
+        _ => None,
+    };
+    let facts = [
+        line.facts.package.map(Fact::Socket),
+        line.is_maximum().then_some(Fact::Maximum),
+        vendor(&line.identity).map(Fact::Vendor),
+        size.map(Fact::Size),
+        line.facts.core.clone().map(Fact::Core),
+    ];
+    LabelData {
+        kind,
+        facts: facts.into_iter().flatten().collect(),
+        hover: Some(Hover {
+            heading,
+            name: line.name.clone(),
+            word: line.word,
+        }),
+    }
+}
+
+/// The label data of a pin never found, from its identity alone: the
+/// kind of its device as far as the identity tells it, the Maximum fact
+/// and the vendor. The socket, the size and the core come only from the
+/// readings. A board controller's CPU reading is known as the CPU's only
+/// by its kernel label, so it has no kind until it is found.
+fn identity_data(id: &str) -> LabelData {
+    let maximum = id
+        .strip_prefix(MAXIMUM_WORD)
+        .is_some_and(|rest| rest.starts_with(IDENTITY_SEPARATOR));
+    let facts = [
+        maximum.then_some(Fact::Maximum),
+        vendor(id).map(Fact::Vendor),
+    ];
+    LabelData {
+        kind: identity_kind(id),
+        facts: facts.into_iter().flatten().collect(),
+        hover: None,
+    }
+}
+
+/// The provider word and the device part of a temperature's identity:
+/// for lm-sensors the chip name, for another provider the rest of the
+/// identity. `None` for an identity of another class, for the CPU group's
+/// Maximum line and for a text that is no identity.
+fn source(id: &str) -> Option<(&str, &str)> {
+    let mut parts = id.splitn(3, IDENTITY_SEPARATOR);
+    let first = parts.next()?;
+    let provider = parts.next()?;
+    let rest = parts.next()?;
+    if first != Class::Temperature.word() && first != MAXIMUM_WORD {
+        return None;
+    }
+    // An lm-sensors key is `<chip>/<file>`, and a chip name holds no `/`.
+    let device = if provider == Provider::LmSensors.word() {
+        rest.split(IDENTITY_SEPARATOR).next().unwrap_or(rest)
+    } else {
+        rest
+    };
+    Some((provider, device))
+}
+
+/// Whether a drive's identity is read through its NVMe controller: from
+/// nvme-cli, or from an lm-sensors chip whose name holds `nvme`.
+fn read_through_nvme(id: &str) -> bool {
+    match source(id) {
+        Some((provider, _)) if provider == Provider::NvmeCli.word() => true,
+        Some((provider, chip)) => provider == Provider::LmSensors.word() && chip.contains("nvme"),
+        None => false,
+    }
+}
+
+/// The label kind of a pin from its identity alone, by the same names
+/// that give a line its icon.
+fn identity_kind(id: &str) -> Option<LabelKind> {
+    if id == [MAXIMUM_WORD, "cpu"].join(IDENTITY_SEPARATOR) {
+        return Some(LabelKind::Cpu);
+    }
+    let (provider, device) = source(id)?;
+    if provider == Provider::Nvidia.word() {
+        return Some(LabelKind::Gpu);
+    }
+    if provider == Provider::NvmeCli.word() {
+        return Some(LabelKind::Nvme);
+    }
+    if provider == Provider::Udisks2.word() {
+        return Some(LabelKind::Drive);
+    }
+    if provider != Provider::LmSensors.word() {
+        return None;
+    }
+    let chip = device;
+    let prefix = chip.split('-').next().unwrap_or(chip);
+    if matches!(prefix, "coretemp" | "k10temp" | "zenpower") {
+        Some(LabelKind::Cpu)
+    } else if GPU_WORDS.iter().any(|w| chip.contains(w)) {
+        Some(LabelKind::Gpu)
+    } else if chip.contains("nvme") {
+        Some(LabelKind::Nvme)
+    } else if chip.contains("drivetemp") {
+        Some(LabelKind::Drive)
+    } else {
+        match chip_kind(chip) {
+            IconKind::WifiTemperature => Some(LabelKind::Wifi),
+            IconKind::WiredNetworkTemperature => Some(LabelKind::Lan),
+            IconKind::MemoryTemperature => Some(LabelKind::Ram),
+            _ => None,
+        }
+    }
+}
+
+/// The GPU maker that an identity names: AMD for an lm-sensors chip of
+/// the `amdgpu` or `radeon` driver, NVIDIA for one of `nouveau` and for
+/// the NVIDIA provider.
+fn vendor(id: &str) -> Option<Vendor> {
+    let (provider, device) = source(id)?;
+    if provider == Provider::Nvidia.word() {
+        return Some(Vendor::Nvidia);
+    }
+    if provider != Provider::LmSensors.word() {
+        return None;
+    }
+    if device.contains("amdgpu") || device.contains("radeon") {
+        Some(Vendor::Amd)
+    } else if device.contains("nouveau") {
+        Some(Vendor::Nvidia)
+    } else {
+        None
+    }
+}
+
+/// The size at the end of a device heading, such as `1TB` in `Example SSD
+/// 100 PRO 1TB`: the last word, when it is digits, optionally a point and
+/// more digits, then `GB` or `TB` in any case. It is kept as written.
+fn drive_size(heading: &str) -> Option<String> {
+    let word = heading.rsplit(' ').next()?;
+    let (number, unit) = word.split_at_checked(word.len().checked_sub(2)?)?;
+    if !(unit.eq_ignore_ascii_case("GB") || unit.eq_ignore_ascii_case("TB")) {
+        return None;
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let ok = match number.split_once('.') {
+        Some((whole, part)) => digits(whole) && digits(part),
+        None => digits(number),
+    };
+    ok.then(|| word.to_string())
+}
+
+/// The kind label of each item from its label data. An item that shares
+/// its kind with another item takes the first of its facts that no other
+/// item of that kind has with the same value; a fact that names the device
+/// only when another item of that kind has a fact of the same sort. An
+/// item alone of its kind takes no fact.
+fn choose_facts(data: &[Option<LabelData>]) -> Vec<Option<KindLabel>> {
+    data.iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let d = d.as_ref()?;
+            let kind = d.kind?;
+            let others: Vec<&LabelData> = data
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .filter_map(|(_, o)| o.as_ref())
+                .filter(|o| o.kind == Some(kind))
+                .collect();
+            let tells_apart = |f: &&Fact| {
+                let taken = others.iter().any(|o| o.facts.contains(f));
+                let sort_shared = others
+                    .iter()
+                    .any(|o| o.facts.iter().any(|g| g.same_sort(f)));
+                !taken && (!f.names_device() || sort_shared)
+            };
+            let fact = if others.is_empty() {
+                None
+            } else {
+                d.facts.iter().find(tells_apart).cloned()
+            };
+            Some(KindLabel { kind, fact })
+        })
+        .collect()
+}
+
+/// The index of each item whose kind label equals another item's: its
+/// place, from 1, among the items with that label, in item order. Every
+/// other item has none.
+fn number_equal_labels(labels: &[Option<KindLabel>]) -> Vec<Option<usize>> {
+    labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let label = label.as_ref()?;
+            let equal: Vec<usize> = labels
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| other.as_ref() == Some(label))
+                .map(|(j, _)| j)
+                .collect();
+            let place = equal.iter().position(|&j| j == i)?;
+            (equal.len() >= 2).then_some(place + 1)
+        })
+        .collect()
 }
 
 /// The icon kind and value text of the line of `id`, or `None` when

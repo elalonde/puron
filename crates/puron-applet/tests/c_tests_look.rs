@@ -377,7 +377,6 @@ fn about_dump(plan: &Plan) -> String {
 /// messages its control sends.
 fn settings_dump(plan: &settings::Plan) -> String {
     let mut out = String::new();
-    let mut n = 0;
     for e in &plan.entries {
         match e {
             settings::Entry::Back { icon, text } => {
@@ -388,7 +387,7 @@ fn settings_dump(plan: &settings::Plan) -> String {
             settings::Entry::Section(s) => {
                 out.push_str(&format!("section\t{}\tnone\n", s.heading));
                 for item in &s.items {
-                    n += 1;
+                    let n = settings::item_name(item.number);
                     let mut texts = vec![item.label.clone()];
                     texts.extend(item.tooltip.as_ref().map(|(_, t)| t.clone()));
                     let click = match &item.control {

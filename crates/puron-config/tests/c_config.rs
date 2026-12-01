@@ -23,6 +23,7 @@ fn good() -> Settings {
     Settings {
         poll_interval_secs: 7,
         show_panel_icons: false,
+        show_panel_labels: false,
         panel_text_size: TextSize::Px20,
         dock_text_size: TextSize::Px12,
         temperature_unit: TemperatureUnit::Fahrenheit,
@@ -53,6 +54,7 @@ fn defaults() -> Settings {
     Settings {
         poll_interval_secs: 5,
         show_panel_icons: true,
+        show_panel_labels: true,
         panel_text_size: TextSize::MatchPanel,
         dock_text_size: TextSize::MatchPanel,
         temperature_unit: TemperatureUnit::Celsius,
@@ -83,6 +85,7 @@ fn good_values() -> Vec<(&'static str, Value)> {
     vec![
         ("poll_interval_secs", Value::U32(s.poll_interval_secs)),
         ("show_panel_icons", Value::Bool(s.show_panel_icons)),
+        ("show_panel_labels", Value::Bool(s.show_panel_labels)),
         ("panel_text_size", Value::TextSize(s.panel_text_size)),
         ("dock_text_size", Value::TextSize(s.dock_text_size)),
         (
@@ -168,7 +171,7 @@ fn watch(config: &Config) -> (puron_config::Watch, mpsc::Receiver<Delivery>) {
 }
 
 /// The `good` fixture, which holds a usable entry for every key, loads as
-/// exactly those values with no problem. `KEYS` has the 22 keys, in the
+/// exactly those values with no problem. `KEYS` has the 23 keys, in the
 /// order of `good_values`.
 #[test]
 fn c_config_1() {
@@ -177,7 +180,7 @@ fn c_config_1() {
         let loaded = Config::new(&fx.root).load();
         assert_eq!(loaded.settings, good());
         assert_eq!(loaded.problems, vec![]);
-        assert_eq!(puron_config::KEYS.len(), 22);
+        assert_eq!(puron_config::KEYS.len(), 23);
         let stored: Vec<&str> = good_values().iter().map(|(key, _)| *key).collect();
         assert_eq!(stored, puron_config::KEYS);
 

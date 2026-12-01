@@ -292,14 +292,15 @@ fn c_applet_popup_58__settings() {
                 let rows: Vec<Rectangle> = sec
                     .items
                     .iter()
-                    .map(|_| {
+                    .map(|item| {
                         n += 1;
-                        rect(&mut s, settings::id(format!("item-{n}")))
+                        let name = settings::item_name(item.number);
+                        rect(&mut s, settings::id(format!("item-{name}")))
                     })
                     .collect();
                 check_dividers(&mut s, width, &format!("card-{}", k + 1), &rows, 14.0);
             }
-            assert_eq!(n, 20, "items");
+            assert_eq!(n, 21, "items");
         }
     });
 }

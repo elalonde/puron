@@ -73,3 +73,7 @@ link-about-source = Source code
 link-about-issues = Report a problem
 link-about-notices = Third-party notices
 about-copy = Copy details
+label-panel-labels = Show Label on Panel
+panel-label-drive = Drive
+panel-label-max = Max
+panel-label-core = core { $n }

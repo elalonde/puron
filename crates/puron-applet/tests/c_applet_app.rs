@@ -1143,3 +1143,44 @@ fn c_applet_app_34() {
         assert_eq!(fan_box(&out), "8888", "at 0 rpm after the second start");
     });
 }
+
+/// Switching kind labels (the short word that names a reading's kind of
+/// device beside its icon) off and on again redraws the panel at once
+/// from the same readings: with no labels after the first change, and
+/// with the labels of the snapshot after the second. Neither change asks
+/// the engine for anything, lays out the popup again or logs a display
+/// update, and the applet keeps the delivered settings.
+#[test]
+fn c_applet_app_48() {
+    puron_testkit::limit("C-applet.app-48", LIMIT, || {
+        let (_c, _h, mut a, _) = started("p5");
+        let first = panel_of(&a.handle(Event::Snapshot(capture()))).expect("snapshot panel");
+        assert!(
+            first.kind_labels.iter().any(Option::is_some),
+            "the snapshot's panel has kind labels"
+        );
+        for on in [false, true] {
+            let ev = delivery(&a, &["show_panel_labels"], |s| s.show_panel_labels = on);
+            let Event::Delivery(d) = &ev else {
+                unreachable!()
+            };
+            let delivered = d.loaded.settings.clone();
+            let out = a.handle(ev);
+            assert_eq!(commands(&out), [], "no engine command, labels {on}");
+            assert!(!has_layout(&out), "no popup layout, labels {on}");
+            assert!(
+                !out.iter()
+                    .any(|o| matches!(o, Output::Diag("display-updated"))),
+                "no display update, labels {on}"
+            );
+            let p = panel_of(&out).expect("panel rebuilt at once");
+            assert_eq!(values(&p), values(&first), "same readings, labels {on}");
+            if on {
+                assert_eq!(p.kind_labels, first.kind_labels, "labels back");
+            } else {
+                assert!(p.kind_labels.iter().all(Option::is_none), "no labels");
+            }
+            assert_eq!(*a.settings(), delivered, "settings, labels {on}");
+        }
+    });
+}

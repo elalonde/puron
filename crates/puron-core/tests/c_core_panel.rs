@@ -11,8 +11,10 @@ use std::collections::BTreeMap;
 
 use puron_core::format::{Text, Unit};
 use puron_core::menu::{self, Entry, IconKind, Report};
-use puron_core::panel::{self, Icon, Item, Panel, State};
-use puron_core::rows::{Kind, RawReading};
+use puron_core::panel::{
+    self, Fact, Hover, Icon, Item, KindLabel, LabelKind, Panel, State, Vendor,
+};
+use puron_core::rows::{Class, Kind, RawReading};
 use puron_core::settings::{Settings, TemperatureUnit, TextSize};
 
 const LIMIT: u64 = 2;
@@ -717,7 +719,7 @@ fn c_core_panel_23() {
     puron_testkit::limit("C-core.panel-23", LIMIT, || {
         let base = Settings::default();
         let fan_box = |p: &Panel| boxed(p)[3].clone();
-        let changes: [Change; 10] = [
+        let changes: [Change; 11] = [
             (
                 "temperature_unit",
                 |s| s.temperature_unit = TemperatureUnit::Fahrenheit,
@@ -762,6 +764,11 @@ fn c_core_panel_23() {
             (
                 "show_panel_icons",
                 |s| s.show_panel_icons = false,
+                "0rpm 88888rpm",
+            ),
+            (
+                "show_panel_labels",
+                |s| s.show_panel_labels = false,
                 "0rpm 88888rpm",
             ),
         ];
@@ -919,3 +926,401 @@ fn c_core_panel_25() {
         assert_eq!(icon_words(&second), want_second);
     });
 }
+
+/// The identity of the reading of `raw` whose name ends with the word
+/// `short`, for any provider. labels.json writes a drive's model before
+/// the short name, so that the model becomes the drive's heading. A text
+/// that names no reading is returned as it is.
+fn any_id(raw: &[RawReading], short: &str) -> String {
+    let named = |r: &&RawReading| {
+        r.name
+            .as_deref()
+            .and_then(|n| n.split_whitespace().last())
+            .is_some_and(|last| last == short)
+    };
+    match raw.iter().find(named) {
+        Some(r) => {
+            let class = match r.kind {
+                Some(Kind::Fan) => "fan",
+                Some(Kind::Voltage) => "voltage",
+                Some(Kind::Power) => "power",
+                _ => "temperature",
+            };
+            format!("{class}/{}/{}", r.provider.word(), r.key)
+        }
+        None => short.to_string(),
+    }
+}
+
+fn any_ids(raw: &[RawReading], shorts: &[&str]) -> Vec<String> {
+    shorts.iter().map(|n| any_id(raw, n)).collect()
+}
+
+/// A kind label as the English panel writes it, with ` #n` for an index,
+/// or `-` for an item with no kind label.
+fn label_word(label: &Option<KindLabel>, index: Option<usize>) -> String {
+    let Some(label) = label else {
+        return match index {
+            Some(n) => format!("- #{n}"),
+            None => "-".to_string(),
+        };
+    };
+    let kind = match label.kind {
+        LabelKind::Cpu => "CPU",
+        LabelKind::Gpu => "GPU",
+        LabelKind::Nvme => "NVMe",
+        LabelKind::Drive => "Drive",
+        LabelKind::Wifi => "Wi-Fi",
+        LabelKind::Lan => "LAN",
+        LabelKind::Ram => "RAM",
+    };
+    let fact = match &label.fact {
+        None => String::new(),
+        Some(Fact::Socket(n)) => format!(" P{n}"),
+        Some(Fact::Maximum) => " Max".to_string(),
+        Some(Fact::Vendor(Vendor::Amd)) => " AMD".to_string(),
+        Some(Fact::Vendor(Vendor::Nvidia)) => " NVIDIA".to_string(),
+        Some(Fact::Size(s)) => format!(" {s}"),
+        Some(Fact::Core(n)) => format!(" core {n}"),
+    };
+    match index {
+        Some(n) => format!("{kind}{fact} #{n}"),
+        None => format!("{kind}{fact}"),
+    }
+}
+
+/// The pinned entries in the order of the panel's items: those with a
+/// line in popup order, then the others in list order.
+fn in_item_order(raw: &[RawReading], pins: &[String], s: &Settings) -> Vec<String> {
+    let shown = menu::shown(raw, s);
+    let mut ids = pins.to_vec();
+    ids.sort_by_key(|id| shown.place(id).unwrap_or(usize::MAX));
+    ids
+}
+
+/// The kind label of each item of `p`, by its pinned identity.
+fn labels_by_pin(
+    p: &Panel,
+    raw: &[RawReading],
+    pins: &[String],
+    s: &Settings,
+) -> BTreeMap<String, String> {
+    let ids = in_item_order(raw, pins, s);
+    assert_eq!(ids.len(), p.items.len(), "one item per pin");
+    ids.into_iter()
+        .zip(p.kind_labels.iter().zip(&p.indexes))
+        .map(|(id, (label, index))| (id, label_word(label, *index)))
+        .collect()
+}
+
+/// The labels that `want` gives by short name, keyed by identity.
+fn want_labels(raw: &[RawReading], want: &[(&str, &str)]) -> BTreeMap<String, String> {
+    want.iter()
+        .map(|(short, label)| (any_id(raw, short), label.to_string()))
+        .collect()
+}
+
+/// The panel of `pins`, given by short name, for set `set` of `file`,
+/// with its kind labels by identity.
+fn labels_of(file: &str, set_name: &str, pins: &[&str]) -> BTreeMap<String, String> {
+    let raw = set(file, set_name);
+    let pins = any_ids(&raw, pins);
+    let s = Settings::default();
+    let p = run(&raw, &pins, &s, &State::default());
+    labels_by_pin(&p, &raw, &pins, &s)
+}
+
+/// With one pin of each kind of icons.json, each temperature of a known
+/// kind of device has its kind label, and the general temperature, the
+/// fan, the voltage and the power have none. A drive on an `nvme` chip or
+/// from nvme-cli is NVMe; one on a `drivetemp` chip or from udisks2 is
+/// Drive. No item takes a fact or an index, since no two share a kind.
+#[test]
+fn c_core_panel_26() {
+    puron_testkit::limit("C-core.panel-26", LIMIT, || {
+        let raw = set("icons.json", "kinds");
+        let want = [
+            ("cp", "CPU"),
+            ("ga", "GPU"),
+            ("dn", "NVMe"),
+            ("w1", "Wi-Fi"),
+            ("e1", "LAN"),
+            ("m1", "RAM"),
+            ("o1", "-"),
+            ("fm", "-"),
+            ("vw", "-"),
+            ("pa", "-"),
+        ];
+        assert_eq!(
+            labels_of("icons.json", "kinds", &ONE_EACH),
+            want_labels(&raw, &want)
+        );
+        let want = [("dd", "Drive"), ("dc", "NVMe")];
+        assert_eq!(
+            labels_of("icons.json", "kinds", &["dd", "dc"]),
+            want_labels(&raw, &want)
+        );
+        let want = [("du", "Drive"), ("dn", "NVMe")];
+        assert_eq!(
+            labels_of("icons.json", "kinds", &["du", "dn"]),
+            want_labels(&raw, &want)
+        );
+    });
+}
+
+/// Two CPU packages and a core of one of them: each package takes its
+/// socket, which the other package has too with another number, and the
+/// core takes its core number.
+#[test]
+fn c_core_panel_27() {
+    puron_testkit::limit("C-core.panel-27", LIMIT, || {
+        let raw = set("labels.json", "sockets");
+        let want = [("s0", "CPU P0"), ("s1", "CPU P1"), ("c3", "CPU core 3")];
+        assert_eq!(
+            labels_of("labels.json", "sockets", &["s0", "s1", "c3"]),
+            want_labels(&raw, &want)
+        );
+    });
+}
+
+/// One CPU's package line beside its Maximum line: the Maximum line takes
+/// the fact Max, and the package line takes no socket, since no other
+/// item has a socket; so the two read "CPU" and "CPU Max".
+#[test]
+fn c_core_panel_28() {
+    puron_testkit::limit("C-core.panel-28", LIMIT, || {
+        let raw = set("cpu.json", "example");
+        let package = raw
+            .iter()
+            .find(|r| r.kernel_label.as_deref() == Some("Package id 0"))
+            .expect("package reading");
+        let package = format!("temperature/lm-sensors/{}", package.key);
+        let pins = vec![package.clone(), "@maximum/cpu".to_string()];
+        let s = Settings::default();
+        let p = run(&raw, &pins, &s, &State::default());
+        let got = labels_by_pin(&p, &raw, &pins, &s);
+        let want = BTreeMap::from([
+            (package, "CPU".to_string()),
+            ("@maximum/cpu".to_string(), "CPU Max".to_string()),
+        ]);
+        assert_eq!(got, want);
+    });
+}
+
+/// An AMD GPU on an `amdgpu` chip and a GPU from the NVIDIA provider each
+/// take their vendor.
+#[test]
+fn c_core_panel_29() {
+    puron_testkit::limit("C-core.panel-29", LIMIT, || {
+        let raw = set("icons.json", "kinds");
+        let want = [("ga", "GPU AMD"), ("gn", "GPU NVIDIA")];
+        assert_eq!(
+            labels_of("icons.json", "kinds", &["ga", "gn"]),
+            want_labels(&raw, &want)
+        );
+    });
+}
+
+/// Three NVMe drives, two of one model: the size tells only the third
+/// apart, so it alone takes it, and the other two keep the bare label
+/// and are numbered 1 and 2.
+#[test]
+fn c_core_panel_30() {
+    puron_testkit::limit("C-core.panel-30", LIMIT, || {
+        let raw = set("labels.json", "drives");
+        let want = [("n1", "NVMe #1"), ("n2", "NVMe #2"), ("n3", "NVMe 2000GB")];
+        assert_eq!(
+            labels_of("labels.json", "drives", &THREE_DRIVES),
+            want_labels(&raw, &want)
+        );
+    });
+}
+
+/// Two NVMe drives of one model and two memory modules: no fact tells
+/// either pair apart, and each pair is numbered on its own, from 1.
+#[test]
+fn c_core_panel_31() {
+    puron_testkit::limit("C-core.panel-31", LIMIT, || {
+        let raw = set("labels.json", "drives");
+        let want = [
+            ("n1", "NVMe #1"),
+            ("n2", "NVMe #2"),
+            ("m1", "RAM #1"),
+            ("m2", "RAM #2"),
+        ];
+        assert_eq!(
+            labels_of("labels.json", "drives", &PAIRS),
+            want_labels(&raw, &want)
+        );
+    });
+}
+
+/// The facts are tried in their order. Two packages, the Maximum line and
+/// a core of the CPU each take their own fact. A drive's Maximum line has
+/// both the Maximum and its drive's size, and takes Max, which comes
+/// first; the other drive takes its size.
+#[test]
+fn c_core_panel_32() {
+    puron_testkit::limit("C-core.panel-32", LIMIT, || {
+        let raw = set("labels.json", "sockets");
+        let want = [
+            ("s0", "CPU P0"),
+            ("s1", "CPU P1"),
+            ("@maximum/cpu", "CPU Max"),
+            ("c3", "CPU core 3"),
+        ];
+        assert_eq!(
+            labels_of("labels.json", "sockets", &THREE_CPU),
+            want_labels(&raw, &want)
+        );
+        let raw = set("labels.json", "drives");
+        let max = "@maximum/lm-sensors/nvme-pci-0300";
+        let want = [(max, "NVMe Max"), ("n1", "NVMe 1TB")];
+        assert_eq!(
+            labels_of("labels.json", "drives", &[max, "n1"]),
+            want_labels(&raw, &want)
+        );
+    });
+}
+
+/// Before any reading, the CPU's Maximum pin and two NVMe pins take their
+/// kinds from their identities alone: the drives cannot be told apart yet
+/// and are numbered, and no pin has a hover text. Once the readings come,
+/// the drives take their sizes. When the first drive's reading then
+/// disappears, its item keeps the label and the hover text it had.
+#[test]
+fn c_core_panel_33() {
+    puron_testkit::limit("C-core.panel-33", LIMIT, || {
+        let raw = set("labels.json", "drives");
+        let pins = vec![
+            "@maximum/cpu".to_string(),
+            any_id(&raw, "n1"),
+            any_id(&raw, "n3"),
+        ];
+        let s = Settings::default();
+        let first = run(&[], &pins, &s, &State::default());
+        let want = [
+            ("@maximum/cpu", "CPU"),
+            ("n1", "NVMe #1"),
+            ("n3", "NVMe #2"),
+        ];
+        assert_eq!(
+            labels_by_pin(&first, &[], &pins, &s),
+            want_labels(&raw, &want)
+        );
+        assert!(first.hovers.iter().all(Option::is_none), "a hover text");
+        let second = run(&raw, &pins, &s, &first.state);
+        let want = [
+            ("@maximum/cpu", "CPU"),
+            ("n1", "NVMe 1TB"),
+            ("n3", "NVMe 2000GB"),
+        ];
+        assert_eq!(
+            labels_by_pin(&second, &raw, &pins, &s),
+            want_labels(&raw, &want)
+        );
+        let hover_of = |p: &Panel, rs: &[RawReading], id: &str| {
+            let at = in_item_order(rs, &pins, &s)
+                .iter()
+                .position(|x| x == id)
+                .expect("pin item");
+            p.hovers[at].clone()
+        };
+        let n1 = any_id(&raw, "n1");
+        let n1_hover = hover_of(&second, &raw, &n1);
+        assert!(n1_hover.is_some(), "no hover text once found");
+        let mut fewer = raw.clone();
+        fewer.retain(|r| r.key != "nvme-pci-0100/temp1");
+        let third = run(&fewer, &pins, &s, &second.state);
+        assert_eq!(
+            labels_by_pin(&third, &fewer, &pins, &s),
+            want_labels(&raw, &want)
+        );
+        assert_eq!(hover_of(&third, &fewer, &n1), n1_hover);
+        let at = in_item_order(&fewer, &pins, &s)
+            .iter()
+            .position(|x| *x == n1)
+            .expect("pin item");
+        assert_eq!(
+            third.items[at],
+            Item::Pin {
+                icon: Icon::Kind(IconKind::DriveTemperature),
+                value: None
+            }
+        );
+    });
+}
+
+/// The hover text of each pin of a new install, and of the CPU fan, is
+/// the popup's heading of its line's device and the line's name and word;
+/// the fan, which has no device, has no heading. With nothing pinned, the
+/// empty-state item has no hover text.
+#[test]
+fn c_core_panel_34() {
+    puron_testkit::limit("C-core.panel-34", LIMIT, || {
+        let raw = set("drives.json", "example");
+        let s = settings_with(|s| s.temperature_unit = TemperatureUnit::Fahrenheit);
+        let shown = menu::shown(&raw, &s);
+        let mut pins = shown.new_install_pins();
+        let fan = shown
+            .others
+            .iter()
+            .find(|l| l.class == Class::Fan)
+            .expect("the CPU fan");
+        pins.push(fan.identity.clone());
+        let p = run(&raw, &pins, &s, &State::default());
+        let ids = in_item_order(&raw, &pins, &s);
+        let mut headings = 0;
+        for (id, hover) in ids.iter().zip(&p.hovers) {
+            let line = shown.line(id).expect("pinned line");
+            let device = shown
+                .devices
+                .iter()
+                .find(|d| d.lines.iter().any(|l| l.identity == *id))
+                .map(|d| d.heading.clone());
+            headings += usize::from(device.is_some());
+            let want = Hover {
+                heading: device,
+                name: line.name.clone(),
+                word: line.word,
+            };
+            assert_eq!(hover.as_ref(), Some(&want), "{id}");
+            assert!(!want.name.contains("default"), "{id}");
+        }
+        assert_eq!(headings, pins.len() - 1, "only the fan has no heading");
+        let fan_hover = p.hovers.last().cloned().flatten().expect("fan hover");
+        assert_eq!(fan_hover.heading, None);
+        let empty = run(&raw, &[], &s, &State::default());
+        assert_eq!(empty.items, [Item::EmptyState]);
+        assert_eq!(empty.hovers, [None]);
+    });
+}
+
+/// With kind labels switched off, the panel says so, and no item has a
+/// kind label or an index, but each keeps its hover text. Switched on
+/// again, the items have the labels they had before.
+#[test]
+fn c_core_panel_35() {
+    puron_testkit::limit("C-core.panel-35", LIMIT, || {
+        let raw = capture();
+        let pins = pinned("P1");
+        let on = Settings::default();
+        let off = settings_with(|s| s.show_panel_labels = false);
+        let first = run(&raw, &pins, &on, &State::default());
+        assert!(first.kind_labels_on);
+        assert!(first.kind_labels.iter().any(Option::is_some), "no label");
+        let second = run(&raw, &pins, &off, &first.state);
+        assert!(!second.kind_labels_on);
+        assert!(second.kind_labels.iter().all(Option::is_none));
+        assert!(second.indexes.iter().all(Option::is_none));
+        assert_eq!(second.hovers, first.hovers);
+        let third = run(&raw, &pins, &on, &second.state);
+        assert_eq!(third.kind_labels, first.kind_labels);
+        assert_eq!(third.indexes, first.indexes);
+    });
+}
+
+/// The pinned lists of labels.json, by short name.
+const THREE_CPU: [&str; 4] = ["s0", "s1", "@maximum/cpu", "c3"];
+const THREE_DRIVES: [&str; 3] = ["n1", "n2", "n3"];
+const PAIRS: [&str; 4] = ["n1", "n2", "m1", "m2"];

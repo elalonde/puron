@@ -321,6 +321,10 @@ impl App {
                 padding: 0,
                 state: State::default(),
                 boxes: Vec::new(),
+                kind_labels_on: false,
+                kind_labels: Vec::new(),
+                indexes: Vec::new(),
+                hovers: Vec::new(),
             },
             menu: None,
             pinned: Vec::new(),
@@ -644,7 +648,7 @@ impl App {
     /// every provider is off, no snapshot follows a poll, so a change that
     /// asks for one lays out at once instead. A
     /// change of whether unit suffixes are shown lays out at once. A change
-    /// of the panel icons, or a pinned list taken from another process
+    /// of the panel icons or of the kind labels, or a pinned list taken from another process
     /// during `NewInstall`, rebuilds only the panel. So does a change of a
     /// text size, so that every value's box is drawn again at the new
     /// size with the digits it had; the panel button reads the size itself
@@ -687,7 +691,10 @@ impl App {
             || o.provider_nvme != n.provider_nvme
             || o.provider_lm_sensors_drives != n.provider_lm_sensors_drives;
         let interval = o.poll_interval_secs != n.poll_interval_secs;
-        let icons = o.show_panel_icons != n.show_panel_icons;
+        // The kind labels are part of the panel items alone, as the icons
+        // are, so switching either rebuilds only the panel.
+        let icons =
+            o.show_panel_icons != n.show_panel_icons || o.show_panel_labels != n.show_panel_labels;
         let none_on = !registry::PROVIDERS
             .iter()
             .any(|e| registry::switch(n, e.provider));

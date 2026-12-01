@@ -75,6 +75,10 @@ impl TextSize {
 pub struct Settings {
     pub poll_interval_secs: u32,
     pub show_panel_icons: bool,
+    /// Whether each panel item shows a short name of its kind of device,
+    /// such as "CPU", between its icon and its value. Off gives the panel
+    /// without those names, as before they existed.
+    pub show_panel_labels: bool,
     /// The text size of the panel button when the applet is on a panel,
     /// or on a panel of a type that is neither a panel nor a dock.
     pub panel_text_size: TextSize,
@@ -119,6 +123,7 @@ pub struct Settings {
 pub struct Stored {
     pub poll_interval_secs: Option<u32>,
     pub show_panel_icons: Option<bool>,
+    pub show_panel_labels: Option<bool>,
     pub panel_text_size: Option<TextSize>,
     pub dock_text_size: Option<TextSize>,
     pub temperature_unit: Option<TemperatureUnit>,
@@ -152,6 +157,7 @@ pub fn settings(stored: &Stored) -> Settings {
             v.clamp(POLL_INTERVAL_MIN, POLL_INTERVAL_MAX)
         }),
         show_panel_icons: s.show_panel_icons.unwrap_or(true),
+        show_panel_labels: s.show_panel_labels.unwrap_or(true),
         panel_text_size: s.panel_text_size.unwrap_or(TextSize::MatchPanel),
         dock_text_size: s.dock_text_size.unwrap_or(TextSize::MatchPanel),
         temperature_unit: s.temperature_unit.unwrap_or(TemperatureUnit::Celsius),

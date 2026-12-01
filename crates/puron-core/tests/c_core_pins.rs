@@ -202,6 +202,7 @@ fn line(identity: &str, word: Option<LineWord>, default: bool) -> ShownLine {
         value: Some(50.0),
         default,
         kind: IconKind::CpuTemperature,
+        facts: Default::default(),
     }
 }
 

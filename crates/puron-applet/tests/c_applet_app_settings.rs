@@ -137,14 +137,23 @@ fn results(out: &[Output]) -> Vec<StoreResult> {
         .collect()
 }
 
+/// The item with number `n`, wherever the page shows it.
 fn item(plan: &Plan, n: usize) -> Item {
-    plan.items()[n - 1].clone()
+    plan.items()
+        .into_iter()
+        .find(|i| i.number == n)
+        .unwrap_or_else(|| panic!("item {n}"))
+        .clone()
 }
 
 /// What each item shows, as text: the number field's value, `on` or
-/// `off` for a switch, or the text of the selected list entry.
+/// `off` for a switch, or the text of the selected list entry, in the
+/// order of the item numbers. The page shows item 21 third, under item 2,
+/// so the place on the page is not the number.
 fn shown(plan: &Plan) -> Vec<String> {
-    plan.items()
+    let mut items = plan.items();
+    items.sort_by_key(|i| i.number);
+    items
         .iter()
         .map(|i| match &i.control {
             Kind::Number { value, .. } => value.to_string(),
@@ -196,8 +205,9 @@ fn toggle(a: &mut App, n: usize) -> Vec<Output> {
     set_switch(a, n, !on)
 }
 
-/// What each item shows when nothing is stored, in item order.
-const DEFAULTS: [&str; 20] = [
+/// What each item shows when nothing is stored, in the order of the item
+/// numbers.
+const DEFAULTS: [&str; 21] = [
     "5",
     "on",
     "Match panel size",
@@ -214,6 +224,7 @@ const DEFAULTS: [&str; 20] = [
     "on",
     "off",
     "off",
+    "on",
     "on",
     "on",
     "on",

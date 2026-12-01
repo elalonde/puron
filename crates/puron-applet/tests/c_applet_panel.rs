@@ -21,11 +21,12 @@ use cosmic::widget::{container, Id};
 use cosmic::Theme;
 use iced_test::{selector, Simulator};
 use puron_applet::panel::{self, Element, Orientation, Place, Plan};
+use puron_applet::popup::{self, Drawn};
 use puron_config::Config;
-use puron_core::menu;
+use puron_core::menu::{self, Report};
 use puron_core::panel::{Panel, State};
-use puron_core::rows::RawReading;
-use puron_core::settings::{Settings, TextSize};
+use puron_core::rows::{Class, Kind, RawReading};
+use puron_core::settings::{Settings, TemperatureUnit, TextSize};
 use puron_testkit::cfg;
 
 const LIMIT: u64 = 5;
@@ -65,9 +66,12 @@ fn pinned(name: &str) -> Vec<String> {
         .expect("X-raw-pins set")
 }
 
+/// The settings of most tests: icons on or off, and kind labels off, so
+/// that the panel is the one from before kind labels existed.
 fn settings(icons: bool) -> Settings {
     Settings {
         show_panel_icons: icons,
+        show_panel_labels: false,
         ..Settings::default()
     }
 }
@@ -102,6 +106,18 @@ fn place(size: PanelSize, panel_type: PanelType, o: Orientation) -> Place {
     }
 }
 
+/// The panel button with the popup closed and no message for the hover
+/// texts' surfaces: these tests measure the layout only.
+fn plain_button<'a>(plan: &Plan, place: &Place) -> cosmic::Element<'a, ()> {
+    let context = Context::default();
+    let hovering = panel::Hovering {
+        context: &context,
+        popup_open: false,
+        on_surface: |_| (),
+    };
+    panel::button(plan, place, (), &hovering)
+}
+
 fn plan_of(p: &Panel, o: Orientation) -> Plan {
     panel::plan(p, &m_place(o), &Settings::default())
 }
@@ -118,6 +134,7 @@ fn kinds(plan: &Plan) -> Vec<String> {
         .map(|e| match e {
             Element::Icon { item, name } => format!("{item} icon {name}"),
             Element::Slot { item } => format!("{item} slot"),
+            Element::Label { item, text } => format!("{item} label {text}"),
             Element::Text { item, text } => format!("{item} text {text}"),
         })
         .collect()
@@ -676,7 +693,7 @@ fn content_alone(plan: &Plan) -> Sim {
 /// `place`, in a viewport 2000 × 200 px. Its rectangle has the ID
 /// `button`.
 fn in_button(plan: &Plan, place: &Place) -> Sim {
-    let b = container(panel::button(plan, place, ())).id(Id::new("button"));
+    let b = container(plain_button(plan, place)).id(Id::new("button"));
     Simulator::with_size(Default::default(), Size::new(2000.0, 200.0), b)
 }
 
@@ -1073,7 +1090,7 @@ fn measure(plan: &Plan, place: &Place, item: usize) -> Measured {
 /// one simulator beside the button of `plan` at `place`.
 fn widths_alone(plan: &Plan, place: &Place, texts: &[String], size: u16) -> Vec<f32> {
     let mut children: Vec<cosmic::Element<'static, ()>> =
-        vec![container(panel::button(plan, place, ())).into()];
+        vec![container(plain_button(plan, place)).into()];
     for (k, t) in texts.iter().enumerate() {
         children.push(
             container(cosmic::widget::text(t.clone()).size(size))
@@ -1374,7 +1391,7 @@ fn c_applet_panel_32() {
         for (k, p) in p.iter().enumerate() {
             let plan = panel::plan(p, &place, &s);
             assert_eq!(plan.orientation, Orientation::Vertical);
-            let b = container(panel::button(&plan, &place, ()))
+            let b = container(plain_button(&plan, &place))
                 .width(Length::Shrink)
                 .id(Id::new("button"));
             let mut sim: Sim =
@@ -1696,5 +1713,697 @@ fn c_tests_41() {
             .join("../../data/icons/hicolor/symbolic/apps")
             .join(format!("{EMPTY}.svg"));
         assert!(file.is_file(), "{} is missing", file.display());
+    });
+}
+
+// Kind labels: a short word beside each icon that names the kind of
+// device a reading comes from, such as "CPU" or "NVMe", so that two
+// items with the same icon can be told apart on the panel.
+
+/// The settings with kind labels on, and icons on or off.
+fn labelled(icons: bool) -> Settings {
+    Settings {
+        show_panel_icons: icons,
+        show_panel_labels: true,
+        ..Settings::default()
+    }
+}
+
+/// The plan at `place` of the pins `pins` over the readings `raw` under
+/// `s`, from the start state.
+fn plan_at(raw: &[RawReading], pins: &[String], s: &Settings, place: &Place) -> Plan {
+    let p = puron_core::panel::panel(&menu::shown(raw, s), pins, s, &State::default());
+    panel::plan(&p, place, s)
+}
+
+/// The item index of each pin of `pins`, in the pinned list's order. The
+/// items follow the popup's order, so a pin's item index is the number
+/// of pins before it in that order.
+fn items_of(raw: &[RawReading], pins: &[String], s: &Settings) -> Vec<usize> {
+    let shown = menu::shown(raw, s);
+    let place = |p: &String| shown.place(p).expect("pinned line");
+    pins.iter()
+        .map(|p| pins.iter().filter(|q| place(q) < place(p)).count())
+        .collect()
+}
+
+fn item_of(e: &Element) -> usize {
+    match e {
+        Element::Icon { item, .. }
+        | Element::Slot { item }
+        | Element::Label { item, .. }
+        | Element::Text { item, .. } => *item,
+    }
+}
+
+/// The index in `plan.elements` of the element of item `item` that
+/// `which` picks.
+fn find(plan: &Plan, item: usize, which: fn(&Element) -> bool) -> Option<usize> {
+    plan.elements
+        .iter()
+        .position(|e| item_of(e) == item && which(e))
+}
+
+fn is_icon(e: &Element) -> bool {
+    matches!(e, Element::Icon { .. } | Element::Slot { .. })
+}
+
+fn is_label(e: &Element) -> bool {
+    matches!(e, Element::Label { .. })
+}
+
+/// The text of the label element of item `item`, if it has one.
+fn label_text(plan: &Plan, item: usize) -> Option<String> {
+    plan.elements.iter().find_map(|e| match e {
+        Element::Label { item: i, text } if *i == item => Some(text.clone()),
+        _ => None,
+    })
+}
+
+/// The kind label of each pin of `ONE_EACH`, in its order: the fan, the
+/// voltage, the power and the device that Puron does not tell apart have
+/// none.
+const ONE_EACH_LABELS: [Option<&str>; 10] = [
+    Some("CPU"),
+    Some("GPU"),
+    Some("NVMe"),
+    Some("Wi-Fi"),
+    Some("LAN"),
+    Some("RAM"),
+    None,
+    None,
+    None,
+    None,
+];
+
+/// The readings of the set `kinds` of icons.json and the pinned list
+/// `one-each`.
+fn one_each_pins() -> (Vec<RawReading>, Vec<String>) {
+    let raw = icons_set("kinds");
+    let pins = one_each(&raw);
+    (raw, pins)
+}
+
+/// The identity of the reading of a labels.json set whose name ends with
+/// the word `short`, such as `n1`.
+fn labels_id(raw: &[RawReading], short: &str) -> String {
+    let r = raw
+        .iter()
+        .find(|r| {
+            r.name
+                .as_deref()
+                .and_then(|n| n.split_whitespace().last())
+                .is_some_and(|last| last == short)
+        })
+        .unwrap_or_else(|| panic!("reading {short}"));
+    let class = match r.kind {
+        Some(Kind::Fan) => "fan",
+        Some(Kind::Voltage) => "voltage",
+        Some(Kind::Power) => "power",
+        _ => "temperature",
+    };
+    format!("{class}/{}/{}", r.provider.word(), r.key)
+}
+
+/// The set `drives` of labels.json and the pinned list `three-drives`:
+/// two NVMe drives of one model and size, and one of another size.
+fn three_drives() -> (Vec<RawReading>, Vec<String>) {
+    let raw = puron_testkit::raw_sets("labels.json", |r: &mut RawReading, v| r.value = Some(v))
+        .remove("drives")
+        .expect("X-raw-labels set");
+    let pins = ["n1", "n2", "n3"]
+        .iter()
+        .map(|n| labels_id(&raw, n))
+        .collect();
+    (raw, pins)
+}
+
+/// With kind labels on and one pin of each kind, each item shows its
+/// icon, then its kind label for the six kinds of device that have one,
+/// then its value; the fan, the voltage, the power and the other device
+/// show no label. No item has a number.
+#[test]
+fn c_applet_panel_37() {
+    puron_testkit::limit("C-applet.panel-37", LIMIT, || {
+        let (raw, pins) = one_each_pins();
+        let s = labelled(true);
+        let plan = plan_at(&raw, &pins, &s, &m_place(Orientation::Horizontal));
+        let items: Vec<usize> = plan.elements.iter().map(item_of).collect();
+        assert!(items.windows(2).all(|w| w[0] <= w[1]), "items in order");
+        for (k, item) in items_of(&raw, &pins, &s).into_iter().enumerate() {
+            let got: Vec<String> = plan
+                .elements
+                .iter()
+                .filter(|e| item_of(e) == item)
+                .map(|e| match e {
+                    Element::Icon { .. } => "icon".to_string(),
+                    Element::Slot { .. } => "slot".to_string(),
+                    Element::Label { text, .. } => format!("label {text}"),
+                    Element::Text { .. } => "text".to_string(),
+                })
+                .collect();
+            let want: Vec<String> = match ONE_EACH_LABELS[k] {
+                Some(l) => vec!["icon".into(), format!("label {l}"), "text".into()],
+                None => vec!["icon".into(), "text".into()],
+            };
+            assert_eq!(got, want, "pin {}", pins[k]);
+        }
+        assert!(plan.indexes.iter().all(Option::is_none), "no index");
+    });
+}
+
+/// The gaps of a horizontal panel with kind labels on, measured on the
+/// content alone.
+struct Gaps {
+    /// From the content's left edge or the box before it to each icon.
+    before_icon: Vec<f32>,
+    /// From each icon to the label after it.
+    icon_label: Vec<f32>,
+    /// From each label to its box.
+    label_box: Vec<f32>,
+    /// From each icon with no label to its box.
+    icon_box: Vec<f32>,
+}
+
+/// The gaps of `plan`, laid out in a viewport wide enough for every item
+/// at the largest panel size, so that no item is squeezed.
+fn gaps(plan: &Plan) -> Gaps {
+    let content = container(panel::view::<()>(plan)).id(Id::new("root"));
+    let mut sim: Sim = Simulator::with_size(Default::default(), Size::new(6000.0, 200.0), content);
+    let root = bounds(&mut sim, Id::new("root"));
+    let r = rects(&mut sim, plan);
+    let mut g = Gaps {
+        before_icon: Vec::new(),
+        icon_label: Vec::new(),
+        label_box: Vec::new(),
+        icon_box: Vec::new(),
+    };
+    let mut end = root.x;
+    for (i, e) in plan.elements.iter().enumerate() {
+        let gap = r[i].x - end;
+        let prev = i.checked_sub(1).map(|p| &plan.elements[p]);
+        match (prev, e) {
+            (_, e) if is_icon(e) => g.before_icon.push(gap),
+            (Some(p), e) if is_icon(p) && is_label(e) => g.icon_label.push(gap),
+            (Some(p), e) if is_label(p) && is_text(e) => g.label_box.push(gap),
+            (Some(p), e) if is_icon(p) && is_text(e) => g.icon_box.push(gap),
+            _ => {}
+        }
+        end = r[i].x + r[i].width;
+    }
+    g
+}
+
+fn all_near(values: &[f32], want: f32) -> bool {
+    !values.is_empty() && values.iter().all(|v| near(*v, want, 0.5))
+}
+
+/// With kind labels and icons on, at panel sizes XS, M and XL: each icon
+/// starts 9 px after the content's start or the box before it, a label
+/// starts 6 px after its icon, a box 6 px after its label, and the box of
+/// an item with no label 6 px after its icon.
+#[test]
+fn c_applet_panel_38() {
+    puron_testkit::limit("C-applet.panel-38", LIMIT, || {
+        let (raw, pins) = one_each_pins();
+        let s = labelled(true);
+        for size in [PanelSize::XS, PanelSize::M, PanelSize::XL] {
+            let place = place(size.clone(), PanelType::Panel, Orientation::Horizontal);
+            let g = gaps(&plan_at(&raw, &pins, &s, &place));
+            assert!(
+                all_near(&g.before_icon, 9.0),
+                "{size:?}: before icons {:?}",
+                g.before_icon
+            );
+            assert!(
+                all_near(&g.icon_label, 6.0),
+                "{size:?}: icon to label {:?}",
+                g.icon_label
+            );
+            assert!(
+                all_near(&g.label_box, 6.0),
+                "{size:?}: label to box {:?}",
+                g.label_box
+            );
+            assert!(
+                all_near(&g.icon_box, 6.0),
+                "{size:?}: icon to box {:?}",
+                g.icon_box
+            );
+        }
+    });
+}
+
+/// With kind labels on, the fan at 1234 rpm and then at 0, the state
+/// passed on: at 0 the value sits at the left of its box, which keeps the
+/// width of 1234, so its right edge is short of the box's right edge.
+#[test]
+fn c_applet_panel_39() {
+    puron_testkit::limit("C-applet.panel-39", LIMIT, || {
+        let place = m_place(Orientation::Horizontal);
+        let steps = [kinds_fan(Some(1234.0)), kinds_fan(Some(0.0))];
+        let s = labelled(true);
+        let p = panels(&steps, &kinds_json().1, &s);
+        let at_0 = measure(&panel::plan(&p[1], &place, &s), &place, 3);
+        let (v, b) = (at_0.value, at_0.boxed);
+        assert!(near(v.x, b.x, 0.5), "value {v:?} box {b:?}");
+        assert!(
+            v.x + v.width <= b.x + b.width - 1.0,
+            "value {v:?} box {b:?}"
+        );
+    });
+}
+
+/// With kind labels on and icons off: the first label starts 4 px after
+/// the content's start, each box 6 px after its label, and each box ends
+/// 8 px before the next item's first element.
+#[test]
+fn c_applet_panel_40() {
+    puron_testkit::limit("C-applet.panel-40", LIMIT, || {
+        let (raw, pins) = one_each_pins();
+        let plan = plan_at(
+            &raw,
+            &pins,
+            &labelled(false),
+            &m_place(Orientation::Horizontal),
+        );
+        assert_eq!(label_text(&plan, 0).as_deref(), Some("CPU"), "first label");
+        let mut sim = content_alone(&plan);
+        let root = bounds(&mut sim, Id::new("root"));
+        let r = rects(&mut sim, &plan);
+        assert!(near(r[0].x - root.x, 4.0, 0.5), "CPU label {:?}", r[0]);
+        let mut boxes = 0;
+        for i in 1..plan.elements.len() {
+            let gap = r[i].x - (r[i - 1].x + r[i - 1].width);
+            let (prev, e) = (&plan.elements[i - 1], &plan.elements[i]);
+            if is_label(prev) && is_text(e) {
+                assert!(near(gap, 6.0, 0.5), "label to box {gap} at {i}");
+                boxes += 1;
+            }
+            if is_text(prev) {
+                assert!(near(gap, 8.0, 0.5), "box to next item {gap} at {i}");
+            }
+        }
+        assert_eq!(boxes, 6, "six labels");
+    });
+}
+
+/// With kind labels and icons on, three NVMe drives of which two read the
+/// same: those two carry the numbers 1 and 2 on their icons, the third
+/// none, and the labels read `NVMe`, `NVMe` and `NVMe 2000GB`. Each number
+/// sits in the bottom-right corner of its icon, no higher than the icon,
+/// and moves no label.
+#[test]
+fn c_applet_panel_41() {
+    puron_testkit::limit("C-applet.panel-41", LIMIT, || {
+        let (raw, pins) = three_drives();
+        let s = labelled(true);
+        let place = m_place(Orientation::Horizontal);
+        let plan = plan_at(&raw, &pins, &s, &place);
+        let items = items_of(&raw, &pins, &s);
+        let labels: Vec<Option<String>> = items.iter().map(|i| label_text(&plan, *i)).collect();
+        assert_eq!(
+            labels,
+            [
+                Some("NVMe".into()),
+                Some("NVMe".into()),
+                Some("NVMe 2000GB".into())
+            ]
+        );
+        let indexes: Vec<Option<usize>> = items.iter().map(|i| plan.indexes[*i]).collect();
+        assert_eq!(indexes, [Some(1), Some(2), None]);
+        let mut sim = content_alone(&plan);
+        for item in &items[..2] {
+            let icon = find(&plan, *item, is_icon).expect("icon");
+            let square = bounds(&mut sim, panel::element_id(icon));
+            let pill = bounds(&mut sim, panel::index_id(icon));
+            assert!(
+                near(pill.x + pill.width, square.x + square.width, 0.5)
+                    && near(pill.y + pill.height, square.y + square.height, 0.5),
+                "pill {pill:?} square {square:?}"
+            );
+            assert!(pill.height <= f32::from(plan.icon_size), "pill {pill:?}");
+        }
+        let g = gaps(&plan);
+        assert!(
+            all_near(&g.icon_label, 6.0),
+            "icon to label {:?}",
+            g.icon_label
+        );
+    });
+}
+
+/// With kind labels on and icons off, the two drives that read the same
+/// carry their numbers in the label text: `NVMe 1`, `NVMe 2` and
+/// `NVMe 2000GB`, and no number is drawn apart.
+#[test]
+fn c_applet_panel_42() {
+    puron_testkit::limit("C-applet.panel-42", LIMIT, || {
+        let (raw, pins) = three_drives();
+        let s = labelled(false);
+        let plan = plan_at(&raw, &pins, &s, &m_place(Orientation::Horizontal));
+        let labels: Vec<Option<String>> = items_of(&raw, &pins, &s)
+            .iter()
+            .map(|i| label_text(&plan, *i))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                Some("NVMe 1".into()),
+                Some("NVMe 2".into()),
+                Some("NVMe 2000GB".into())
+            ]
+        );
+        assert!(plan.indexes.iter().all(Option::is_none), "no number apart");
+    });
+}
+
+/// With kind labels and icons on, on a vertical panel at size M: each
+/// labelled item is a column of icon, label and box, the label 5 px under
+/// its icon and the box right under its label, each centred in the
+/// button, and the button as wide as its widest element and its padding.
+#[test]
+fn c_applet_panel_43() {
+    puron_testkit::limit("C-applet.panel-43", LIMIT, || {
+        let (raw, pins) = one_each_pins();
+        let s = labelled(true);
+        let place = m_place(Orientation::Vertical);
+        let plan = plan_at(&raw, &pins, &s, &place);
+        // A viewport long enough along the panel for the ten items.
+        let b = container(plain_button(&plan, &place)).id(Id::new("button"));
+        let mut sim: Sim = Simulator::with_size(Default::default(), Size::new(200.0, 3000.0), b);
+        let button = bounds(&mut sim, Id::new("button"));
+        let r = rects(&mut sim, &plan);
+        let mut labelled_items = 0;
+        for item in 0..plan.boxes.len() {
+            let Some(l) = find(&plan, item, is_label) else {
+                continue;
+            };
+            labelled_items += 1;
+            let i = find(&plan, item, is_icon).expect("icon");
+            let b = find(&plan, item, is_text).expect("box");
+            assert!(i < l && l < b, "item {item}: icon, label, box");
+            assert!(
+                near(r[l].y, r[i].y + r[i].height + 5.0, 0.5),
+                "item {item}: label {:?} icon {:?}",
+                r[l],
+                r[i]
+            );
+            assert!(
+                near(r[b].y, r[l].y + r[l].height, 0.5),
+                "item {item}: box {:?} label {:?}",
+                r[b],
+                r[l]
+            );
+            for k in [l, b] {
+                assert!(
+                    near(mid_x(&r[k]), mid_x(&button), 1.0),
+                    "item {item}: {:?} off centre",
+                    r[k]
+                );
+            }
+        }
+        assert_eq!(labelled_items, 6);
+        for w in r.windows(2) {
+            assert!(
+                w[1].y >= w[0].y + w[0].height - 0.5,
+                "{:?} over {:?}",
+                w[1],
+                w[0]
+            );
+        }
+        let widest = r.iter().map(|r| r.width).fold(0.0, f32::max);
+        let across = 2.0 * f32::from(place.padding_across);
+        assert!(
+            near(button.width - across, widest, 0.5),
+            "button {button:?} widest {widest}"
+        );
+    });
+}
+
+/// With kind labels on, at panel text size 24 px and then 10 px: each
+/// label is as high as its value's box, so it is drawn in the value's
+/// size; the labels are higher at 24 px than at 10 px; and the gaps
+/// around them do not change with the size.
+#[test]
+fn c_applet_panel_44() {
+    puron_testkit::limit("C-applet.panel-44", LIMIT, || {
+        let (raw, pins) = one_each_pins();
+        let place = m_place(Orientation::Horizontal);
+        let mut heights = Vec::new();
+        let mut all_gaps = Vec::new();
+        for size in [TextSize::Px24, TextSize::Px10] {
+            let s = Settings {
+                panel_text_size: size,
+                ..labelled(true)
+            };
+            let plan = plan_at(&raw, &pins, &s, &place);
+            let mut sim = content_alone(&plan);
+            let r = rects(&mut sim, &plan);
+            for item in 0..plan.boxes.len() {
+                if let Some(l) = find(&plan, item, is_label) {
+                    let b = find(&plan, item, is_text).expect("box");
+                    assert!(
+                        near(r[l].height, r[b].height, 0.5),
+                        "{size:?} item {item}: label {:?} box {:?}",
+                        r[l],
+                        r[b]
+                    );
+                }
+            }
+            let cpu = find(&plan, 0, is_label).expect("CPU label");
+            heights.push(r[cpu].height);
+            let g = gaps(&plan);
+            all_gaps.push([g.before_icon, g.icon_label, g.label_box, g.icon_box]);
+        }
+        assert!(heights[0] > heights[1], "CPU label heights {heights:?}");
+        for (a, b) in all_gaps[0].iter().zip(&all_gaps[1]) {
+            assert_eq!(a.len(), b.len());
+            assert!(
+                a.iter().zip(b).all(|(x, y)| near(*x, *y, 0.5)),
+                "gaps {a:?} {b:?}"
+            );
+        }
+    });
+}
+
+/// The hover text that the popup's plan gives each pin: the heading of
+/// the device whose lines hold the pin's line, a line break and the
+/// line's text without the mark of the default line, or the line's text
+/// alone when no device heading is over it.
+fn popup_hovers(raw: &[RawReading], pins: &[String], s: &Settings) -> BTreeMap<String, String> {
+    let m = menu::menu(&menu::shown(raw, s), s, Report::Answered, None, false);
+    let plan = popup::plan(&m, pins, m_icon_size() as u16);
+    let mut device: Option<String> = None;
+    let mut out = BTreeMap::new();
+    for e in &plan.entries {
+        match e {
+            Drawn::Section { .. } | Drawn::Separator(_) => device = None,
+            Drawn::Device { text, .. } => device = Some(text.clone()),
+            Drawn::Line(l) if pins.contains(&l.identity) => {
+                let line = l.text.trim_end_matches(" (default)").to_string();
+                let text = match &device {
+                    Some(h) => format!("{h}\n{line}"),
+                    None => line,
+                };
+                out.insert(l.identity.clone(), text);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The drives of the reference machine with the pins of a new install
+/// and the CPU fan, in Fahrenheit: each item's hover text is its device
+/// heading and its popup line, without the default mark, and the fan's is
+/// its line alone. The texts stay the same with kind labels off and with
+/// icons off. With nothing pinned, the empty-state item has none.
+#[test]
+fn c_applet_panel_45() {
+    puron_testkit::limit("C-applet.panel-45", LIMIT, || {
+        let raw = puron_testkit::raw_sets("drives.json", |r: &mut RawReading, v| r.value = Some(v))
+            .remove("example")
+            .expect("X-raw-drives set");
+        let s = Settings {
+            temperature_unit: TemperatureUnit::Fahrenheit,
+            ..labelled(true)
+        };
+        let shown = menu::shown(&raw, &s);
+        let mut pins = shown.new_install_pins();
+        let fan = shown
+            .others
+            .iter()
+            .find(|l| l.class == Class::Fan)
+            .expect("the CPU fan");
+        pins.push(fan.identity.clone());
+        let want = popup_hovers(&raw, &pins, &s);
+        assert_eq!(want.len(), pins.len(), "a popup line for each pin");
+        assert!(!want[&fan.identity].contains('\n'), "fan has no heading");
+        let place = m_place(Orientation::Horizontal);
+        let off = Settings {
+            show_panel_labels: false,
+            ..s.clone()
+        };
+        let no_icons = Settings {
+            show_panel_icons: false,
+            ..s.clone()
+        };
+        for (name, s) in [
+            ("labels on", &s),
+            ("labels off", &off),
+            ("icons off", &no_icons),
+        ] {
+            let plan = plan_at(&raw, &pins, s, &place);
+            for (pin, item) in pins.iter().zip(items_of(&raw, &pins, s)) {
+                assert_eq!(
+                    plan.hovers[item].as_ref(),
+                    Some(&want[pin]),
+                    "{name}: {pin}"
+                );
+            }
+        }
+        let empty = plan_at(&raw, &pinned("P2"), &s, &place);
+        assert_eq!(empty.hovers, [None], "empty state");
+    });
+}
+
+/// The messages of the hover test's button: the press that opens the
+/// popup, and the surface actions of the hover texts.
+#[derive(Clone)]
+enum Tip {
+    Open,
+    Surface(cosmic::surface::Action<Tip>),
+}
+
+type TipSim = Simulator<'static, Tip, Theme, cosmic::Renderer>;
+
+/// A simulator holding the whole panel button of `plan`, horizontal at
+/// size M, with the popup open or closed.
+fn tip_sim(plan: &Plan, popup_open: bool) -> TipSim {
+    let context = Context::default();
+    let hovering = panel::Hovering {
+        context: &context,
+        popup_open,
+        on_surface: Tip::Surface,
+    };
+    let place = m_place(Orientation::Horizontal);
+    let b = panel::button(plan, &place, Tip::Open, &hovering);
+    Simulator::with_size(Default::default(), Size::new(2000.0, 200.0), b)
+}
+
+fn tip_bounds(sim: &mut TipSim, id: Id) -> Rectangle {
+    sim.find(selector::id(id.clone()))
+        .unwrap_or_else(|e| panic!("find {id:?}: {e:?}"))
+        .bounds()
+}
+
+/// Moves the cursor of a fresh button to the center of the label of
+/// item `item`, and returns the item's laid-out rectangle with the
+/// messages that the move made.
+fn hover(plan: &Plan, item: usize, popup_open: bool) -> (Rectangle, Vec<Tip>) {
+    use cosmic::iced::{mouse, Event};
+    let mut sim = tip_sim(plan, popup_open);
+    let label = find(plan, item, is_label).expect("a label");
+    let at = tip_bounds(&mut sim, panel::element_id(label)).center();
+    let rect = tip_bounds(&mut sim, panel::item_id(item));
+    sim.point_at(at);
+    sim.simulate([Event::Mouse(mouse::Event::CursorMoved { position: at })]);
+    (rect, sim.into_messages().collect())
+}
+
+/// Runs the delayed task of a hover's surface action to its end, as
+/// libcosmic would, and returns the anchor rectangle of each tooltip
+/// popup that it opens. The task waits for the tooltip's delay and opens
+/// the popup only while the cursor is still over the item, which it is:
+/// nothing moves it after the hover.
+fn opened_anchors(action: &cosmic::surface::Action<Tip>) -> Vec<Rectangle<i32>> {
+    use cosmic::iced::executor::Default as Runtime;
+    use cosmic::iced::futures::StreamExt;
+    use cosmic::iced::platform_specific::runtime::wayland::popup::SctkPopupSettings;
+    use cosmic::iced::runtime::{task, Action};
+    type MakeSettings = Box<dyn Fn() -> SctkPopupSettings + Send + Sync>;
+    let cosmic::surface::Action::Task(make_task) = action else {
+        return Vec::new();
+    };
+    let Some(stream) = task::into_stream(make_task()) else {
+        return Vec::new();
+    };
+    let runtime = Runtime::new().expect("an executor");
+    let outputs: Vec<_> = runtime.block_on(stream.collect());
+    outputs
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Output(cosmic::surface::Action::Popup(settings, _, _)) => {
+                let make = (**settings)
+                    .downcast_ref::<MakeSettings>()
+                    .expect("popup settings");
+                Some(make().positioner.anchor_rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The anchors of the tooltip popups that the messages `messages` open.
+fn tooltips(messages: &[Tip]) -> Vec<Rectangle<i32>> {
+    messages
+        .iter()
+        .flat_map(|m| match m {
+            Tip::Surface(a) => opened_anchors(a),
+            Tip::Open => Vec::new(),
+        })
+        .collect()
+}
+
+fn whole_near(anchor: &Rectangle<i32>, r: &Rectangle) -> bool {
+    let close = |a: i32, b: f32| (a as f32 - b.round()).abs() <= 1.0;
+    close(anchor.x, r.x)
+        && close(anchor.y, r.y)
+        && close(anchor.width, r.width)
+        && close(anchor.height, r.height)
+}
+
+/// With kind labels on and one pin of each kind on a horizontal panel,
+/// a hover over the first item's label and then over the second's each
+/// open one tooltip, anchored to that item's own rectangle, so the two
+/// anchors differ. A click on the second item's label still gives the
+/// button's press. With the popup open, a hover opens no tooltip.
+#[test]
+fn c_applet_panel_46() {
+    puron_testkit::limit("C-applet.panel-46", LIMIT, || {
+        let (raw, pins) = one_each_pins();
+        let s = labelled(true);
+        let plan = plan_at(&raw, &pins, &s, &m_place(Orientation::Horizontal));
+        let mut anchors = Vec::new();
+        for item in [0, 1] {
+            let (rect, messages) = hover(&plan, item, false);
+            let opened = tooltips(&messages);
+            assert_eq!(opened.len(), 1, "item {item}: one tooltip opens");
+            assert!(
+                whole_near(&opened[0], &rect),
+                "item {item}: anchor {:?}, item {rect:?}",
+                opened[0]
+            );
+            anchors.push(opened[0]);
+        }
+        assert_ne!(anchors[0], anchors[1], "two items, two anchors");
+
+        let mut sim = tip_sim(&plan, false);
+        let label = find(&plan, 1, is_label).expect("a label");
+        sim.click(selector::id(panel::element_id(label)))
+            .expect("the second label");
+        let messages: Vec<Tip> = sim.into_messages().collect();
+        assert!(
+            messages.iter().any(|m| matches!(m, Tip::Open)),
+            "the click opens the popup"
+        );
+
+        let (_, messages) = hover(&plan, 0, true);
+        assert!(tooltips(&messages).is_empty(), "no tooltip over the popup");
+        assert!(
+            !messages.iter().any(|m| matches!(m, Tip::Surface(_))),
+            "no surface action with the popup open"
+        );
     });
 }

@@ -91,9 +91,13 @@ fn app_plan(name: &str) -> Plan {
     v.settings_page.expect("a Settings plan")
 }
 
-/// Every item of `plan`; item `n` is at index `n - 1`.
+/// Every item of `plan` in the order of the item numbers; item `n` is at
+/// index `n - 1`. The page shows item 21 third, under item 2, so the
+/// place on the page is not the number.
 fn items(plan: &Plan) -> Vec<Item> {
-    plan.items().into_iter().cloned().collect()
+    let mut items: Vec<Item> = plan.items().into_iter().cloned().collect();
+    items.sort_by_key(|i| i.number);
+    items
 }
 
 fn item(plan: &Plan, n: usize) -> Item {
@@ -118,7 +122,7 @@ fn shown(plan: &Plan) -> Vec<String> {
 }
 
 /// What each item shows when nothing is stored, in item order.
-const DEFAULTS: [&str; 20] = [
+const DEFAULTS: [&str; 21] = [
     "5",
     "on",
     "Match panel size",
@@ -139,19 +143,20 @@ const DEFAULTS: [&str; 20] = [
     "on",
     "on",
     "on",
+    "on",
 ];
 /// What each item shows for the `good` fixture, in item order. Every value
 /// differs from its default.
-const GOOD: [&str; 20] = [
+const GOOD: [&str; 21] = [
     "7", "off", "20 px", "12 px", "°F", "off", "off", "off", "off", "on", "off", "on", "on", "off",
-    "on", "on", "off", "off", "off", "off",
+    "on", "on", "off", "off", "off", "off", "off",
 ];
 
 /// The Settings plan of the `good` fixture with no notice: Back and the
 /// separator first, no notice, then each item as heading, label, control
 /// kind, key and tooltip ID. Expected: the dump equals the table
 /// `c_applet_popup_28.tsv` line for line (`diff` exits 0), five headings
-/// and 20 items, and nothing else.
+/// and 21 items, and nothing else.
 #[test]
 fn c_applet_popup_28() {
     puron_testkit::limit("C-applet.popup-28", LIMIT, || {
@@ -194,7 +199,7 @@ fn c_applet_popup_28() {
             String::from_utf8_lossy(&out.stdout)
         );
         assert_eq!(plan.sections().len(), 5, "five headings");
-        assert_eq!(items(&plan).len(), 20, "twenty items");
+        assert_eq!(items(&plan).len(), 21, "twenty-one items");
     });
 }
 
@@ -446,7 +451,6 @@ impl Selector for Nth {
 /// "Back", the notice, each heading and each earlier label.
 fn texts_before(plan: &Plan, n: usize) -> Vec<String> {
     let mut out = Vec::new();
-    let mut k = 0;
     for e in &plan.entries {
         match e {
             Entry::Back { text, .. } => out.push(text.clone()),
@@ -455,8 +459,7 @@ fn texts_before(plan: &Plan, n: usize) -> Vec<String> {
             Entry::Section(s) => {
                 out.push(s.heading.clone());
                 for i in &s.items {
-                    k += 1;
-                    if k == n {
+                    if i.number == n {
                         return out;
                     }
                     out.push(i.label.clone());
@@ -487,12 +490,13 @@ fn heading(sim: &mut Sim, plan: &Plan, s: usize) -> Rectangle {
     .unwrap_or_else(|e| panic!("heading {text}: {e:?}"))
 }
 
+/// The rectangle of the row of item number `n`.
 fn item_rect(sim: &mut Sim, n: usize) -> Rectangle {
-    rect(sim, &format!("item-{n}"))
+    rect(sim, &format!("item-{}", settings::item_name(n)))
 }
 
 fn control(sim: &mut Sim, n: usize) -> Rectangle {
-    rect(sim, &format!("control-{n}"))
+    rect(sim, &format!("control-{}", settings::item_name(n)))
 }
 
 /// The rectangle of section `s` (counted from 1).
@@ -568,12 +572,11 @@ fn c_applet_popup_34() {
     puron_testkit::limit("C-applet.popup-34", LIMIT, || {
         let plan = plan();
         let mut sim = sim(&plan, WIDE);
-        let mut n = 0;
         for (s, sec) in plan.sections().iter().enumerate() {
             let h = heading(&mut sim, &plan, s);
             let mut above = h.y + h.height;
-            for _ in &sec.items {
-                n += 1;
+            for item in &sec.items {
+                let n = item.number;
                 let r = item_rect(&mut sim, n);
                 assert!(
                     r.y >= above,
@@ -584,7 +587,7 @@ fn c_applet_popup_34() {
                 above = r.y + r.height;
             }
         }
-        assert_eq!(n, 20, "items");
+        assert_eq!(items(&plan).len(), 21, "items");
     });
 }
 
@@ -614,7 +617,7 @@ fn c_applet_popup_36() {
     puron_testkit::limit("C-applet.popup-36", LIMIT, || {
         let plan = plan();
         let mut sim = sim(&plan, WIDE);
-        for n in 1..=20 {
+        for n in 1..=21 {
             let (l, i) = (label(&mut sim, &plan, n), item_rect(&mut sim, n));
             assert!(near(l.x, i.x, TOL), "item {n}: label {l:?} item {i:?}");
         }
@@ -630,7 +633,7 @@ fn c_applet_popup_37() {
         let plan = plan();
         let mut sim = sim(&plan, WIDE);
         let first = item_rect(&mut sim, 1);
-        for n in 1..=20 {
+        for n in 1..=21 {
             let (c, i) = (control(&mut sim, n), item_rect(&mut sim, n));
             assert!(
                 near(c.x + c.width, i.x + i.width, TOL),
@@ -652,7 +655,7 @@ fn c_applet_popup_38() {
     puron_testkit::limit("C-applet.popup-38", LIMIT, || {
         let plan = plan();
         let mut sim = sim(&plan, WIDE);
-        for n in 1..=20 {
+        for n in 1..=21 {
             let i = item_rect(&mut sim, n);
             let l = if (11..=16).contains(&n) {
                 rect(&mut sim, &format!("label-{n}"))
@@ -692,10 +695,10 @@ fn c_applet_popup_39() {
         assert_eq!(state.as_deref(), Some("not available in the Flatpak"));
         for (name, plan) in [("Debian", &debian), ("Flatpak", &flatpak)] {
             let mut wide = sim(plan, WIDE);
-            let w472: Vec<f32> = (1..=20).map(|n| control(&mut wide, n).width).collect();
+            let w472: Vec<f32> = (1..=21).map(|n| control(&mut wide, n).width).collect();
             let mut sim = sim(plan, NARROW);
             let (area, _) = scroll(&mut sim);
-            for n in 1..=20 {
+            for n in 1..=21 {
                 let l = label(&mut sim, plan, n);
                 let c = control(&mut sim, n);
                 assert!(

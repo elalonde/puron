@@ -30,6 +30,7 @@ pub const VERSION: u64 = 1;
 /// stores.
 pub const POLL_INTERVAL_SECS: &str = "poll_interval_secs";
 pub const SHOW_PANEL_ICONS: &str = "show_panel_icons";
+pub const SHOW_PANEL_LABELS: &str = "show_panel_labels";
 pub const PANEL_TEXT_SIZE: &str = "panel_text_size";
 pub const DOCK_TEXT_SIZE: &str = "dock_text_size";
 pub const TEMPERATURE_UNIT: &str = "temperature_unit";
@@ -60,9 +61,10 @@ const OLD_CPU_ROW: &str = "@cpu";
 
 /// Every key that `load` reads, `store` accepts and `watch` reports, in
 /// the field order of `Settings`. Problems are reported in this order.
-pub const KEYS: [&str; 22] = [
+pub const KEYS: [&str; 23] = [
     POLL_INTERVAL_SECS,
     SHOW_PANEL_ICONS,
+    SHOW_PANEL_LABELS,
     PANEL_TEXT_SIZE,
     DOCK_TEXT_SIZE,
     TEMPERATURE_UNIT,
@@ -208,6 +210,7 @@ impl Config {
         let stored = Stored {
             poll_interval_secs: r.poll_interval(),
             show_panel_icons: r.bool(SHOW_PANEL_ICONS),
+            show_panel_labels: r.bool(SHOW_PANEL_LABELS),
             panel_text_size: r.text_size(PANEL_TEXT_SIZE),
             dock_text_size: r.text_size(DOCK_TEXT_SIZE),
             temperature_unit: r.unit(TEMPERATURE_UNIT),
