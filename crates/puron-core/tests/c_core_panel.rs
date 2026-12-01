@@ -1324,3 +1324,96 @@ fn c_core_panel_35() {
 const THREE_CPU: [&str; 4] = ["s0", "s1", "@maximum/cpu", "c3"];
 const THREE_DRIVES: [&str; 3] = ["n1", "n2", "n3"];
 const PAIRS: [&str; 4] = ["n1", "n2", "m1", "m2"];
+
+/// Before any reading, each pin takes the kind label that its identity
+/// alone names, so the labels show from start-up: one pin of each kind of
+/// icons.json reads as it does once found, with the drives of nvme-cli and
+/// udisks2 as NVMe and Drive and the NVIDIA provider's GPU as GPU. An
+/// lm-sensors chip name with no bus part, as an edited settings file may
+/// hold, is still read up to the end of the chip name, not into the file
+/// name after it: `jc42` is memory and `k10temp` is a CPU.
+#[test]
+fn c_core_panel_36() {
+    puron_testkit::limit("c_core_panel_36", LIMIT, || {
+        let raw = set("icons.json", "kinds");
+        let s = Settings::default();
+        let before = |shorts: &[&str]| {
+            let pins = any_ids(&raw, shorts);
+            let p = run(&[], &pins, &s, &State::default());
+            labels_by_pin(&p, &[], &pins, &s)
+        };
+        let want = [
+            ("cp", "CPU"),
+            ("ga", "GPU"),
+            ("dn", "NVMe"),
+            ("w1", "Wi-Fi"),
+            ("e1", "LAN"),
+            ("m1", "RAM"),
+            ("o1", "-"),
+            ("fm", "-"),
+            ("vw", "-"),
+            ("pa", "-"),
+        ];
+        assert_eq!(before(&ONE_EACH), want_labels(&raw, &want));
+        let want = [("dd", "Drive"), ("dc", "NVMe")];
+        assert_eq!(before(&["dd", "dc"]), want_labels(&raw, &want));
+        let want = [("du", "Drive"), ("gn", "GPU")];
+        assert_eq!(before(&["du", "gn"]), want_labels(&raw, &want));
+        let memory = "temperature/lm-sensors/jc42/temp1";
+        let cpu = "temperature/lm-sensors/k10temp/temp1";
+        let want = [(memory, "RAM"), (cpu, "CPU")];
+        assert_eq!(before(&[memory, cpu]), want_labels(&raw, &want));
+    });
+}
+
+/// Two CPU packages and a core reading whose kernel label is "Core 3a",
+/// which is not "Core" and a number: the core reading has no core number
+/// to tell it apart, so the packages take their sockets and the core
+/// reading keeps the bare label "CPU".
+#[test]
+fn c_core_panel_37() {
+    puron_testkit::limit("c_core_panel_37", LIMIT, || {
+        let mut raw = set("labels.json", "sockets");
+        let core = raw
+            .iter_mut()
+            .find(|r| r.kernel_label.as_deref() == Some("Core 3"))
+            .expect("core reading");
+        core.kernel_label = Some("Core 3a".to_string());
+        let pins = any_ids(&raw, &["s0", "s1", "c3"]);
+        let s = Settings::default();
+        let p = run(&raw, &pins, &s, &State::default());
+        let want = [("s0", "CPU P0"), ("s1", "CPU P1"), ("c3", "CPU")];
+        assert_eq!(labels_by_pin(&p, &raw, &pins, &s), want_labels(&raw, &want));
+    });
+}
+
+/// Three NVMe drives whose model names end in a word that only looks
+/// like a size: ".5TB" has no digit before the point, "X1TB" has a
+/// letter in its number and "2.TB" has no digit after the point. None of
+/// them is a size, so no fact tells the drives apart, and they are
+/// numbered 1 to 3 in the popup's order, which sorts them by name.
+#[test]
+fn c_core_panel_38() {
+    puron_testkit::limit("c_core_panel_38", LIMIT, || {
+        let mut raw = set("labels.json", "drives");
+        for r in &mut raw {
+            let Some(name) = r.name.as_mut() else {
+                continue;
+            };
+            let model_end = match r.key.as_str() {
+                "nvme-pci-0100/temp1" => Some(("1TB", ".5TB")),
+                "nvme-pci-0200/temp1" => Some(("1TB", "X1TB")),
+                _ if r.key.starts_with("nvme-pci-0300/") => Some(("2000GB", "2.TB")),
+                _ => None,
+            };
+            if let Some((old, new)) = model_end {
+                *name = name.replace(old, new);
+            }
+        }
+        let pins = any_ids(&raw, &THREE_DRIVES);
+        let s = Settings::default();
+        let p = run(&raw, &pins, &s, &State::default());
+        let want = [("n1", "NVMe #1"), ("n2", "NVMe #2"), ("n3", "NVMe #3")];
+        assert_eq!(labels_by_pin(&p, &raw, &pins, &s), want_labels(&raw, &want));
+    });
+}
