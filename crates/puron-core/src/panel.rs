@@ -21,8 +21,8 @@ use crate::rows::{
 };
 use crate::settings::{Settings, TemperatureUnit};
 
-/// The padding in pixels on each side of an item's label when panel icons
-/// are shown.
+/// The padding in pixels on each side of an item's value text when panel
+/// icons are shown.
 pub const PADDING_WITH_ICONS: u32 = 0;
 /// The same padding when panel icons are switched off.
 pub const PADDING_WITHOUT_ICONS: u32 = 4;
@@ -179,12 +179,12 @@ impl BoxKeys {
     }
 }
 
-/// What `panel` returns: the items, the label padding, and the state to
-/// pass back on the next call.
+/// What `panel` returns: the items, the padding of the value text, and the
+/// state to pass back on the next call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Panel {
     pub items: Vec<Item>,
-    /// Label padding in px, on each side.
+    /// Padding in px on each side of the value text.
     pub padding: u32,
     pub state: State,
     /// The box text of each item, at the item's index in `items`. It is
