@@ -104,6 +104,7 @@ fn settings_input(
         applied,
         typed: None,
         notice: false,
+        defaults: settings::DefaultsRow::Idle,
         sources,
         drive_count: drives,
         package,
@@ -308,20 +309,24 @@ fn c_applet_popup_44__settings() {
     });
 }
 
-/// The Settings plan of the `good` fixture: the five section headings in
-/// order, each with its tile's icon and color role, and each icon name is
-/// a line of the icon list of the test fixtures, so that it is one the
-/// applet is known to find.
+/// The Settings plan of the `good` fixture: the six headings in order, the
+/// five sections and then the Defaults card, each with its tile's icon and
+/// color role. Each icon name of the five sections is a line of the icon
+/// list of the test fixtures, so that it is one the applet is known to
+/// find, and the Defaults card's icon is a file of the COSMIC icon theme.
 #[test]
 fn c_applet_popup_45() {
     puron_testkit::limit("C-applet.popup-45", LIMIT, || {
         common::start_in_english();
         let plan = settings_plan();
-        let got: Vec<(String, &str, Role)> = plan
+        let mut got: Vec<(String, &str, Role)> = plan
             .sections()
             .iter()
             .map(|s| (s.heading.clone(), s.icon, s.role))
             .collect();
+        let sections = got.len();
+        let d = plan.defaults().expect("the Defaults card");
+        got.push((d.heading.clone(), d.icon, d.role));
         let want = [
             ("Display Options", "video-display-symbolic", Role::Accent),
             (
@@ -340,6 +345,7 @@ fn c_applet_popup_45() {
                 Role::Indigo,
             ),
             ("Show Sensors", "puron-temperature-symbolic", Role::Green),
+            ("Defaults", "document-revert-symbolic", Role::Warning),
         ];
         let want: Vec<(String, &str, Role)> = want
             .iter()
@@ -348,12 +354,18 @@ fn c_applet_popup_45() {
         assert_eq!(got, want);
         let names = std::fs::read_to_string(puron_testkit::fixture("icons", "names.tsv"))
             .expect("read names.tsv");
-        for (_, icon, _) in &got {
+        for (_, icon, _) in &got[..sections] {
             assert!(
                 names.lines().any(|l| l.split('\t').nth(2) == Some(icon)),
                 "{icon} is not in names.tsv"
             );
         }
+        let theme_file = "/usr/share/icons/Cosmic/scalable/actions/document-revert-symbolic.svg";
+        let found = Command::new("test")
+            .args(["-f", theme_file])
+            .status()
+            .expect("run test");
+        assert!(found.success(), "{theme_file} is missing");
     });
 }
 

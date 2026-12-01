@@ -144,6 +144,7 @@ fn settings_plan() -> settings::Plan {
         applied: values,
         typed: None,
         notice: false,
+        defaults: settings::DefaultsRow::Idle,
         sources: ALL,
         drive_count: 0,
         package: Package::Deb,

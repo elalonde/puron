@@ -17,12 +17,12 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use common::*;
-use puron_applet::app::{App, Command, Event, Output, Page};
-use puron_applet::settings::{Choice, Edit, Item, Kind, Plan};
+use puron_applet::app::{App, Command, Event, Output, Page, PinPhase};
+use puron_applet::settings::{Choice, DefaultsRow, Edit, Item, Kind, Plan};
 use puron_applet::view::View;
-use puron_config::{Config, Delivery, StoreResult, Value};
+use puron_config::{Config, Delivery, StoreResult, Value, RESET_ORDER};
 use puron_core::menu::Update;
-use puron_core::settings::{TemperatureUnit, TextSize};
+use puron_core::settings::{Settings, TemperatureUnit, TextSize};
 use puron_testkit::cfg::{self, Cfg};
 use puron_testkit::eng;
 
@@ -858,5 +858,421 @@ fn c_applet_app_46() {
         a.handle(Event::Settings);
         a.handle(Event::PopupOpened);
         assert_eq!(a.page(), Page::Temperatures, "after Popup opened");
+    });
+}
+
+/// What the Defaults card shows now.
+fn row(a: &App) -> DefaultsRow {
+    a.settings_input().defaults
+}
+
+/// Switch outputs among an event's outputs, in order.
+fn switches(out: &[Output]) -> Vec<bool> {
+    out.iter()
+        .filter_map(|o| match o {
+            Output::Switch(on) => Some(*on),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The number of panel outputs among an event's outputs.
+fn panels(out: &[Output]) -> usize {
+    out.iter().filter(|o| matches!(o, Output::Panel(_))).count()
+}
+
+/// The number of stores of the pinned list among an event's outputs.
+fn pin_stores(out: &[Output]) -> usize {
+    out.iter()
+        .filter(|o| matches!(o, Output::Store(..)))
+        .count()
+}
+
+/// Sets the permission bits of `path` to `mode`.
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// "Restore…" takes the typed interval first and then asks; the question
+/// stays through a change reported by the watch, and "Cancel", "Back",
+/// the popup closing and each new showing of the page put the row back.
+/// From the good settings with 30 typed, the first "Restore…" stores the
+/// interval 30 and nothing else, and no answer but "Cancel" or leaving
+/// is given, so every entry stays as it was after that store.
+#[test]
+fn c_applet_app_49() {
+    puron_testkit::limit("C-applet.app-49", LIMIT, || {
+        let fx = cfg::build("good");
+        let mut a = open(&fx);
+        assert_eq!(row(&a), DefaultsRow::Idle, "at Settings");
+        let mut out = edit(&mut a, Edit::Typed("30".into()));
+        out.extend(edit(&mut a, Edit::RestoreAsked));
+        assert_eq!(
+            stores(&out),
+            vec![("poll_interval_secs", Value::U32(30))],
+            "the typed interval stored first"
+        );
+        assert_eq!(row(&a), DefaultsRow::Asking, "after Restore asked");
+        let tree = fx.tree();
+        let d = delivery(&a, &["show_voltage"], |s| s.show_voltage = false);
+        out.extend(a.handle(d));
+        assert_eq!(row(&a), DefaultsRow::Asking, "kept at the delivery");
+        out.extend(edit(&mut a, Edit::RestoreCancelled));
+        assert_eq!(row(&a), DefaultsRow::Idle, "after Restore cancelled");
+        assert_eq!(fx.tree(), tree, "nothing reset at Restore cancelled");
+        out.extend(edit(&mut a, Edit::RestoreAsked));
+        assert_eq!(row(&a), DefaultsRow::Asking);
+        out.extend(a.handle(Event::Back));
+        assert_eq!(row(&a), DefaultsRow::Idle, "after Back");
+        out.extend(a.handle(Event::Settings));
+        assert_eq!(row(&a), DefaultsRow::Idle, "after Settings");
+        out.extend(edit(&mut a, Edit::RestoreAsked));
+        assert_eq!(row(&a), DefaultsRow::Asking);
+        out.extend(a.handle(Event::PopupClosed));
+        assert_eq!(row(&a), DefaultsRow::Idle, "after Popup closed");
+        out.extend(a.handle(Event::Settings));
+        assert_eq!(row(&a), DefaultsRow::Idle, "after the last Settings");
+        assert_eq!(fx.tree(), tree, "no reset");
+        assert_eq!(
+            stores(&out),
+            vec![("poll_interval_secs", Value::U32(30))],
+            "no other store"
+        );
+        assert_eq!(pin_stores(&out), 0, "no store of the pinned list");
+    });
+}
+
+/// Set in the second process of `c_applet_app_50`: the configuration root
+/// to load.
+const RESET_ROOT: &str = "PURON_RESET_ROOT";
+
+/// The good settings, with two more files that are not settings, reset
+/// from the page after 12 was typed: in the same event the page shows
+/// every default with no typed text, no notice and the text that the
+/// defaults were restored, and stays the Settings page. No entry of a
+/// setting is left, the two other files keep their bytes, and a load in a
+/// new process gives every default, no pinned list and no problem.
+#[test]
+fn c_applet_app_50() {
+    puron_testkit::limit("C-applet.app-50", LIMIT, || {
+        if let Some(root) = std::env::var_os(RESET_ROOT) {
+            let loaded = Config::new(Path::new(&root)).load();
+            assert_eq!(loaded.settings, Settings::default(), "defaults");
+            assert_eq!(loaded.settings.pinned, None, "no pinned list");
+            assert_eq!(loaded.problems, vec![], "no problem");
+            return;
+        }
+        let fx = cfg::build("good");
+        let others: [(&str, &[u8]); 2] = [
+            ("row_sources", b"[(\"a\", \"b\")]"),
+            ("group_temperature", b"true"),
+        ];
+        for (name, bytes) in others {
+            cfg::write(&fx.id_dir().join(name), bytes);
+        }
+        let mut a = open(&fx);
+        edit(&mut a, Edit::Typed("12".into()));
+        edit(&mut a, Edit::RestoreAsked);
+        let out = edit(&mut a, Edit::RestoreConfirmed);
+        assert_eq!(commands(&out), vec![], "no engine command");
+        let input = a.settings_input();
+        assert_eq!(input.values, Settings::default(), "the page shows defaults");
+        assert_eq!(input.typed, None, "no typed text");
+        assert!(!input.notice, "no notice");
+        assert_eq!(input.defaults, DefaultsRow::Done, "the done text");
+        assert_eq!(a.page(), Page::Settings, "the page stays");
+        for key in puron_config::KEYS {
+            assert!(!fx.id_dir().join(key).exists(), "{key} left");
+        }
+        for (name, bytes) in others {
+            assert_eq!(fx.entry(name), bytes, "{name} changed");
+        }
+        let status = puron_testkit::rerun_self("c_applet_app_50")
+            .env(RESET_ROOT, &fx.root)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("run the second process");
+        assert!(status.success(), "the load in a new process: {status}");
+    });
+}
+
+/// After a failed store of the pinned list, a reset puts the pins back as
+/// on a new install. The good settings with two pins start and get the
+/// captured readings; with the settings directory read-only, a click
+/// fails to store, then the directory is writable again. In the event of
+/// "Restore" the list becomes the new-install pins of the rows shown, one
+/// panel is built from it, nothing is stored and no store is pending, and
+/// the settings hold no pinned list. The next snapshot stores nothing; a
+/// click then stores its list.
+#[test]
+fn c_applet_app_51() {
+    puron_testkit::limit("C-applet.app-51", LIMIT, || {
+        let fx = cfg::build("good-p5");
+        let mut a = app(&fx.root, &handle(0));
+        a.handle(Event::Start);
+        let snap = capture();
+        a.handle(Event::Snapshot(snap.clone()));
+        let p5 = pins("P5");
+        assert_eq!(a.pinned(), p5, "the stored pins");
+        let (dir, file) = (fx.id_dir(), fx.id_dir().join("pinned"));
+        set_mode(&file, 0o400);
+        set_mode(&dir, 0o500);
+        let out = a.handle(Event::PinClick(p5[0].clone()));
+        assert!(
+            out.contains(&Output::Store(vec![p5[1].clone()], StoreResult::Failed)),
+            "the failed store: {out:?}"
+        );
+        assert!(a.store_pending(), "a store pending");
+        set_mode(&dir, 0o700);
+        set_mode(&file, 0o600);
+        let want = puron_core::menu::shown(&snap.readings, a.settings()).new_install_pins();
+        let out = edit(&mut a, Edit::RestoreConfirmed);
+        assert_eq!(a.pin_phase(), PinPhase::NewInstall, "a new install");
+        assert_eq!(a.pinned(), want, "the new-install pins");
+        assert_eq!(panels(&out), 1, "one panel");
+        let p = panel_of(&out).expect("the panel");
+        assert_eq!(p, *a.panel(), "the panel held");
+        assert_eq!(pin_stores(&out), 0, "no store of the pinned list");
+        assert!(!a.store_pending(), "no store pending");
+        assert_eq!(a.settings().pinned, None, "no pinned list in the settings");
+        assert_eq!(commands(&out), vec![], "no engine command");
+        let out = a.handle(Event::Snapshot(snap));
+        assert_eq!(pin_stores(&out), 0, "no store at the next snapshot");
+        let out = a.handle(Event::PinClick(p5[0].clone()));
+        let mut list = want.clone();
+        list.push(p5[0].clone());
+        assert_eq!(
+            out.iter()
+                .filter_map(|o| match o {
+                    Output::Store(l, r) => Some((l.clone(), *r)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![(list.clone(), StoreResult::Stored)],
+            "the click stores its list"
+        );
+        assert_eq!(Config::new(&fx.root).load().settings.pinned, Some(list));
+    });
+}
+
+/// The six provider switches of a settings record.
+fn provider_fields(s: &Settings) -> [bool; 6] {
+    [
+        s.provider_lm_sensors,
+        s.provider_liquidctl,
+        s.provider_nvidia,
+        s.provider_udisks2,
+        s.provider_nvme,
+        s.provider_lm_sensors_drives,
+    ]
+}
+
+/// Starts an applet on the fixture `name`, resets from the page, and hands
+/// it the watch's reports of the removals: with `each`, one per removed
+/// entry in the order the reset removes them, each with the settings
+/// loaded after that removal (taken from a second copy of the fixture);
+/// else one that names every key with the settings loaded after the
+/// reset. Returns the settings at start, the outputs of the reset and
+/// those of the reports.
+fn reset_and_deliver(name: &str, each: bool) -> (Settings, Vec<Output>, Vec<Output>) {
+    let fx = cfg::build(name);
+    let mut a = open(&fx);
+    let start = a.settings().clone();
+    let reset = edit(&mut a, Edit::RestoreConfirmed);
+    // The reports below stand for removals that the reset made, so it must
+    // have made them.
+    for key in puron_config::KEYS {
+        assert!(!fx.id_dir().join(key).exists(), "{name}: {key} left");
+    }
+    let mut out = Vec::new();
+    if each {
+        let copy = cfg::build(name);
+        for key in RESET_ORDER {
+            let _ = std::fs::remove_file(copy.id_dir().join(key));
+            let loaded = Config::new(&copy.root).load();
+            out.extend(a.handle(Event::Delivery(Delivery {
+                keys: vec![key],
+                loaded,
+            })));
+        }
+    } else {
+        let loaded = Config::new(&fx.root).load();
+        out.extend(a.handle(Event::Delivery(Delivery {
+            keys: puron_config::KEYS.to_vec(),
+            loaded,
+        })));
+    }
+    (start, reset, out)
+}
+
+/// Checks the engine's work over a reset of the good settings and its
+/// reports: nothing in the reset's own event; over the reports, each
+/// provider switch moves once from its good value to its default, the
+/// interval is set once to 5 and diagnostic logging is switched off once.
+/// Over the empty fixtures the reset and its reports send nothing.
+fn check_applied_once(each: bool) {
+    let (start, reset, out) = reset_and_deliver("good", each);
+    assert_eq!(commands(&reset), vec![], "no engine command at Restore");
+    let defaults = provider_fields(&Settings::default());
+    let mut records = vec![provider_fields(&start)];
+    let mut intervals = Vec::new();
+    for c in commands(&out) {
+        match c {
+            Command::SetProviders(s) => records.push(provider_fields(&s)),
+            Command::SetInterval(n) => intervals.push(n),
+            _ => {}
+        }
+    }
+    for i in 0..6 {
+        let changes = records.windows(2).filter(|w| w[0][i] != w[1][i]).count();
+        assert_eq!(changes, 1, "provider switch {i} over {records:?}");
+        assert_ne!(records[0][i], defaults[i], "provider switch {i} at start");
+        assert_eq!(
+            records.last().unwrap()[i],
+            defaults[i],
+            "provider switch {i}"
+        );
+    }
+    assert_eq!(intervals, vec![5], "the interval set once");
+    assert_eq!(switches(&out), vec![false], "logging switched off once");
+    for name in ["empty-none", "empty-cosmic"] {
+        let (_, reset, out) = reset_and_deliver(name, each);
+        assert_eq!(commands(&reset), vec![], "{name}: no command at Restore");
+        assert_eq!(commands(&out), vec![], "{name}: no command at all");
+    }
+}
+
+/// A reset whose removals the watch reports in one delivery naming every
+/// key applies each setting once.
+#[test]
+fn c_applet_app_52__one() {
+    puron_testkit::limit("C-applet.app-52", LIMIT, || check_applied_once(false));
+}
+
+/// A reset whose removals the watch reports one by one, each with the
+/// settings of that moment, applies each setting once.
+#[test]
+fn c_applet_app_52__each() {
+    puron_testkit::limit("C-applet.app-52", LIMIT, || check_applied_once(true));
+}
+
+/// A new install whose default temperature line read 1234.0 and then
+/// 40.0 has a box of four digits, which the box memory keeps. A reset
+/// starts the box again: the panel built in the reset's event gives that
+/// pin the usual three digits of a temperature.
+#[test]
+fn c_applet_app_53() {
+    puron_testkit::limit("C-applet.app-53", LIMIT, || {
+        let fx = cfg::build("empty-none");
+        let mut a = open(&fx);
+        let pin = puron_core::menu::shown(&capture().readings, a.settings())
+            .new_install_pins()
+            .into_iter()
+            .find(|p| p.starts_with("temperature/"))
+            .expect("a default temperature line");
+        let key = pin.splitn(3, '/').nth(2).unwrap().to_string();
+        let reading = |value: f64| {
+            let mut s = capture();
+            let r = s
+                .readings
+                .iter_mut()
+                .find(|r| r.key == key)
+                .expect("its reading");
+            r.value = Some(value);
+            s
+        };
+        a.handle(Event::Snapshot(reading(1234.0)));
+        let out = a.handle(Event::Snapshot(reading(40.0)));
+        let held = panel_of(&out)
+            .expect("a panel")
+            .state
+            .boxes
+            .get(&pin)
+            .copied();
+        assert_eq!(held, Some(4), "the box kept its four digits");
+        let out = edit(&mut a, Edit::RestoreConfirmed);
+        let p = panel_of(&out).expect("a panel at Restore");
+        assert_eq!(
+            p.state.boxes.get(&pin).copied(),
+            Some(3),
+            "the box starts again"
+        );
+    });
+}
+
+/// A reset in a read-only settings directory fails: the page shows the
+/// notice and the row with no done text, every entry keeps its bytes,
+/// the pins stay and the engine gets nothing. Once the directory is
+/// writable again, a second reset succeeds, the notice goes and the done
+/// text shows.
+#[test]
+fn c_applet_app_54() {
+    puron_testkit::limit("C-applet.app-54", LIMIT, || {
+        not_root();
+        let fx = cfg::build("readonly");
+        let mut a = open(&fx);
+        let tree = fx.tree();
+        let (pinned, phase) = (a.pinned().to_vec(), a.pin_phase());
+        edit(&mut a, Edit::RestoreAsked);
+        let out = edit(&mut a, Edit::RestoreConfirmed);
+        assert!(a.settings_input().notice, "the notice");
+        assert_eq!(row(&a), DefaultsRow::Idle, "the row, not the done text");
+        assert_eq!(fx.tree(), tree, "every entry unchanged");
+        assert_eq!((a.pinned(), a.pin_phase()), (&pinned[..], phase), "pins");
+        assert_eq!(commands(&out), vec![], "no engine command");
+        assert!(
+            !out.contains(&Output::Diag("pinned-store-failed")),
+            "{out:?}"
+        );
+        make_writable(&fx.root.join("cosmic/io.github.elalonde.Puron"));
+        make_writable(&fx.id_dir());
+        edit(&mut a, Edit::RestoreAsked);
+        edit(&mut a, Edit::RestoreConfirmed);
+        assert!(!a.settings_input().notice, "no notice after the reset");
+        assert_eq!(row(&a), DefaultsRow::Done, "the done text");
+        assert!(
+            !fx.id_dir().join("show_decimals").exists(),
+            "entries removed"
+        );
+    });
+}
+
+/// The done text stays through a snapshot and a change reported by the
+/// watch, and goes when the page is left: after "Back" and the page shown
+/// again, and after the popup closed and the page shown again, the row
+/// shows again. "Restore…" from the done text asks again.
+#[test]
+fn c_applet_app_55() {
+    puron_testkit::limit("C-applet.app-55", LIMIT, || {
+        let fx = cfg::build("good");
+        let mut a = open(&fx);
+        let done = |a: &mut App| {
+            edit(a, Edit::RestoreAsked);
+            edit(a, Edit::RestoreConfirmed);
+            assert_eq!(row(a), DefaultsRow::Done, "the done text");
+        };
+        done(&mut a);
+        a.handle(Event::Snapshot(capture()));
+        assert_eq!(row(&a), DefaultsRow::Done, "kept at the snapshot");
+        let d = delivery(&a, &["show_voltage"], |s| s.show_voltage = true);
+        a.handle(d);
+        assert_eq!(row(&a), DefaultsRow::Done, "kept at the delivery");
+        a.handle(Event::Back);
+        assert_eq!(row(&a), DefaultsRow::Idle, "after Back");
+        a.handle(Event::Settings);
+        assert_eq!(row(&a), DefaultsRow::Idle, "after Back and Settings");
+        done(&mut a);
+        a.handle(Event::PopupClosed);
+        assert_eq!(row(&a), DefaultsRow::Idle, "after Popup closed");
+        a.handle(Event::Settings);
+        assert_eq!(
+            row(&a),
+            DefaultsRow::Idle,
+            "after Popup closed and Settings"
+        );
+        done(&mut a);
+        edit(&mut a, Edit::RestoreAsked);
+        assert_eq!(row(&a), DefaultsRow::Asking, "asked from the done text");
     });
 }

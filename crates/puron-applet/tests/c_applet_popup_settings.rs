@@ -25,7 +25,10 @@ use iced_test::Simulator;
 use puron_applet::about::{Package, Source};
 use puron_applet::app::{Event, Page};
 use puron_applet::popup::{Event as PopupEvent, Reply};
-use puron_applet::settings::{self, Choice, Clicked, Edit, Entry, Input, Item, Kind, Plan};
+use puron_applet::settings::{
+    self, Button, ButtonStyle, Choice, Clicked, DefaultsRow, Edit, Entry, Input, Item, Kind, Plan,
+    RowShown,
+};
 use puron_applet::view::View;
 use puron_config::Config;
 use puron_testkit::cfg;
@@ -54,13 +57,14 @@ fn plan_of(name: &str, notice: bool) -> Plan {
 /// typed text, a notice when `notice` is true, the Debian package and the
 /// About page's source set `all`: lm-sensors available with 12 readings,
 /// NVMe with 2, NVIDIA not available, udisks2 with 1, liquidctl not
-/// available, and no drive reading.
+/// available, no drive reading, and the Defaults card showing its row.
 fn input(values: puron_core::settings::Settings, notice: bool) -> Input {
     Input {
         applied: values.clone(),
         values,
         typed: None,
         notice,
+        defaults: DefaultsRow::Idle,
         sources: [
             Source::Available(12),
             Source::Available(2),
@@ -153,10 +157,11 @@ const GOOD: [&str; 21] = [
 ];
 
 /// The Settings plan of the `good` fixture with no notice: Back and the
-/// separator first, no notice, then each item as heading, label, control
-/// kind, key and tooltip ID. Expected: the dump equals the table
-/// `c_applet_popup_28.tsv` line for line (`diff` exits 0), five headings
-/// and 21 items, and nothing else.
+/// separator first, no notice, then each item of the five sections as
+/// heading, label, control kind, key and tooltip ID. The dump stops at the
+/// end of the sections: the Defaults card after them holds no setting.
+/// Expected: the dump equals the table `c_applet_popup_28.tsv` line for
+/// line (`diff` exits 0), five headings and 21 items, and nothing else.
 #[test]
 fn c_applet_popup_28() {
     puron_testkit::limit("C-applet.popup-28", LIMIT, || {
@@ -171,8 +176,10 @@ fn c_applet_popup_28() {
         assert_eq!(plan.notice(), None, "no notice");
         let mut dump = String::new();
         for e in &plan.entries[2..] {
-            let Entry::Section(s) = e else {
-                panic!("not a section: {e:?}");
+            let s = match e {
+                Entry::Section(s) => s,
+                Entry::Defaults(_) => break,
+                e => panic!("not a section: {e:?}"),
             };
             for i in &s.items {
                 let kind = match i.control {
@@ -455,7 +462,8 @@ fn texts_before(plan: &Plan, n: usize) -> Vec<String> {
         match e {
             Entry::Back { text, .. } => out.push(text.clone()),
             Entry::Notice(t) => out.push(t.clone()),
-            Entry::Separator => {}
+            // The Defaults card comes after every item.
+            Entry::Separator | Entry::Defaults(_) => {}
             Entry::Section(s) => {
                 out.push(s.heading.clone());
                 for i in &s.items {
@@ -751,7 +759,7 @@ fn c_applet_popup_40() {
 /// The page is taller than the popup's height limit, so the popup takes
 /// the limit and the page scrolls inside it: at the top "Back" and the
 /// first heading lie inside the scroll area, and scrolled to the end, the
-/// last item does.
+/// Defaults row, the last entry of the page, does.
 #[test]
 fn c_applet_popup_41() {
     puron_testkit::limit("C-applet.popup-41", LIMIT, || {
@@ -760,10 +768,10 @@ fn c_applet_popup_41() {
         let root = rect(&mut top, "root");
         assert!(near(root.height, HEIGHT, TOL), "popup height {root:?}");
         let (area, t) = scroll(&mut top);
-        let last = item_rect(&mut top, 20);
+        let last = rect(&mut top, "item-defaults");
         assert!(
             last.y + last.height > area.y + area.height + TOL,
-            "content not taller than the popup: item 20 {last:?} area {area:?}"
+            "content not taller than the popup: Defaults row {last:?} area {area:?}"
         );
         let back = shifted(rect(&mut top, "back"), t);
         assert!(inside(back, area), "top: Back {back:?} area {area:?}");
@@ -772,10 +780,10 @@ fn c_applet_popup_41() {
         let mut end = sim(&plan, WIDE);
         let t = scroll_to_end(&mut end);
         let (area, _) = scroll(&mut end);
-        let last = shifted(item_rect(&mut end, 20), t);
+        let last = shifted(rect(&mut end, "item-defaults"), t);
         assert!(
             inside(last, area),
-            "end: item 20 {last:?} t {t:?} area {area:?}"
+            "end: Defaults row {last:?} t {t:?} area {area:?}"
         );
     });
 }
@@ -928,6 +936,380 @@ fn c_applet_popup_43() {
         for (what, at) in quiet {
             let got = click_at(&plan, at);
             assert!(got.is_empty(), "{what} at {at:?}: {got:?}");
+        }
+    });
+}
+
+/// The Settings plan of the `good` fixture, with no typed text, no notice
+/// and the Defaults card in the state `row`.
+fn defaults_plan(row: DefaultsRow) -> Plan {
+    common::start_in_english();
+    let fx = cfg::build("good");
+    let mut input = input(Config::new(&fx.root).load().settings, false);
+    input.defaults = row;
+    settings::plan(&input)
+}
+
+/// A button as the Defaults card holds it.
+fn button(text: &str, style: ButtonStyle, edit: Edit) -> Button {
+    Button {
+        text: text.to_string(),
+        style,
+        edit,
+    }
+}
+
+/// The Defaults card's "Restore…" button. Its last character is the one
+/// character U+2026, not three full stops.
+fn ask() -> Button {
+    button("Restore\u{2026}", ButtonStyle::Standard, Edit::RestoreAsked)
+}
+
+/// The plan with the Defaults card showing its row: the 21 items of the
+/// five sections come first, then the heading "Defaults" with the row's
+/// text, its sub text and the standard button "Restore…", and nothing
+/// after the card.
+#[test]
+fn c_applet_popup_63() {
+    puron_testkit::limit("C-applet.popup-63", LIMIT, || {
+        let plan = defaults_plan(DefaultsRow::Idle);
+        let last = plan.entries.len() - 1;
+        assert!(
+            plan.entries[..last]
+                .iter()
+                .all(|e| !matches!(e, Entry::Defaults(_))),
+            "the card is the last entry"
+        );
+        let Entry::Defaults(d) = &plan.entries[last] else {
+            panic!("last entry {:?}", plan.entries[last]);
+        };
+        let Entry::Section(before) = &plan.entries[last - 1] else {
+            panic!("before the card: {:?}", plan.entries[last - 1]);
+        };
+        assert_eq!(
+            before.heading, "Show Sensors",
+            "the section before the card"
+        );
+        assert_eq!(items(&plan).len(), 21, "the items before the card");
+        assert_eq!(d.heading, "Defaults");
+        assert_eq!(
+            d.row,
+            RowShown::Idle {
+                label: "Restore Defaults".to_string(),
+                description: "Reset all Puron settings to factory values".to_string(),
+                button: ask(),
+            }
+        );
+        assert!(ask().text.ends_with('\u{2026}') && !ask().text.contains("..."));
+    });
+}
+
+/// While asking, the card's one entry holds the question with "Cancel"
+/// (standard) and then "Restore" (suggested), and no row text, sub text or
+/// "Restore…". When done, it holds the done text in the accent and the
+/// button "Restore…", with no sub text.
+#[test]
+fn c_applet_popup_64() {
+    puron_testkit::limit("C-applet.popup-64", LIMIT, || {
+        let asking = defaults_plan(DefaultsRow::Asking);
+        let d = asking.defaults().expect("the card");
+        assert_eq!(
+            d.row,
+            RowShown::Asking {
+                question: "Restore every setting and the pinned sensors to their defaults? \
+                           This cannot be undone."
+                    .to_string(),
+                cancel: button("Cancel", ButtonStyle::Standard, Edit::RestoreCancelled),
+                restore: button("Restore", ButtonStyle::Suggested, Edit::RestoreConfirmed),
+            }
+        );
+        let done = defaults_plan(DefaultsRow::Done);
+        let d = done.defaults().expect("the card");
+        assert_eq!(
+            d.row,
+            RowShown::Done {
+                text: "Settings restored to their defaults.".to_string(),
+                role: puron_applet::look::Role::Accent,
+                button: ask(),
+            }
+        );
+    });
+}
+
+/// The messages of a click on the center of the widget `name`, in a fresh
+/// simulator of `plan` scrolled to the end, where the Defaults card is
+/// drawn.
+fn click_at_end(plan: &Plan, name: &str) -> Vec<Clicked> {
+    let mut sim = sim(plan, WIDE);
+    let t = scroll_to_end(&mut sim);
+    let at = shifted(rect(&mut sim, name), t).center();
+    let (area, _) = scroll(&mut sim);
+    assert!(area.contains(at), "{name} at {at:?} outside {area:?}");
+    sim.point_at(at);
+    sim.simulate([
+        UiEvent::Mouse(mouse::Event::CursorMoved { position: at }),
+        UiEvent::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        UiEvent::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ]);
+    sim.into_messages().collect()
+}
+
+/// Through the simulator: "Restore…" sends Restore asked, "Cancel" Restore
+/// cancelled and "Restore" Restore confirmed, each with the popup left
+/// open. The row text, the sub text, the question and the done text send
+/// nothing.
+#[test]
+fn c_applet_popup_65() {
+    puron_testkit::limit("C-applet.popup-65", LIMIT, || {
+        let open = |edit| Reply {
+            event: Some(PopupEvent::Edit(edit)),
+            close: false,
+        };
+        let idle = defaults_plan(DefaultsRow::Idle);
+        let asking = defaults_plan(DefaultsRow::Asking);
+        let done = defaults_plan(DefaultsRow::Done);
+        let buttons = [
+            (&idle, "defaults-ask", Edit::RestoreAsked),
+            (&asking, "defaults-cancel", Edit::RestoreCancelled),
+            (&asking, "defaults-restore", Edit::RestoreConfirmed),
+        ];
+        for (plan, name, edit) in buttons {
+            let got = click_at_end(plan, name);
+            assert_eq!(got, [Clicked::Edit(edit.clone())], "{name}");
+            assert_eq!(
+                settings::clicked(plan, Clicked::Edit(edit.clone())),
+                open(edit),
+                "{name} keeps the popup open"
+            );
+        }
+        let texts = [
+            (&idle, "defaults-text"),
+            (&idle, "defaults-description"),
+            (&asking, "defaults-question"),
+            (&done, "defaults-done"),
+        ];
+        for (plan, name) in texts {
+            let got = click_at_end(plan, name);
+            assert!(got.is_empty(), "{name}: {got:?}");
+        }
+    });
+}
+
+/// Set in the child process of `c_applet_popup_66`.
+const CHILD66: &str = "PURON_DEFAULTS_CARD_EO_CHILD";
+
+/// Under a test catalog that prefixes every English text with "EO ", each
+/// of the eight texts of the Defaults card, over its three states, is
+/// "EO " and its English text. The check runs in a child process with
+/// `LANG=eo.UTF-8` and the other locale variables removed.
+#[test]
+fn c_applet_popup_66() {
+    puron_testkit::limit("C-applet.popup-66", LIMIT, || {
+        if std::env::var_os(CHILD66).is_none() {
+            let mut cmd = puron_testkit::rerun_self("c_applet_popup_66");
+            for v in puron_testkit::loc::VARS {
+                cmd.env_remove(v);
+            }
+            let out = cmd
+                .env("LANG", "eo.UTF-8")
+                .env(CHILD66, "1")
+                .output()
+                .expect("run child");
+            assert!(
+                out.status.success(),
+                "child: {}\n{}{}",
+                out.status,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        use puron_applet::i18n;
+        i18n::start_with(i18n::test_catalog::eo(), |k| std::env::var_os(k));
+        let en = puron_testkit::loc::english();
+        let eo = |id: &str| {
+            let (_, text) = en
+                .iter()
+                .find(|(i, _)| i == id)
+                .unwrap_or_else(|| panic!("{id} in en.tsv"));
+            format!("EO {text}")
+        };
+        let fx = cfg::build("good");
+        let values = Config::new(&fx.root).load().settings;
+        let mut got = Vec::new();
+        for row in [DefaultsRow::Idle, DefaultsRow::Asking, DefaultsRow::Done] {
+            let mut input = input(values.clone(), false);
+            input.defaults = row;
+            let plan = settings::plan(&input);
+            let d = plan.defaults().expect("the card");
+            got.push(("section-defaults", d.heading.clone()));
+            match &d.row {
+                RowShown::Idle {
+                    label,
+                    description,
+                    button,
+                } => {
+                    got.push(("label-restore-defaults", label.clone()));
+                    got.push(("desc-restore-defaults", description.clone()));
+                    got.push(("button-restore-ask", button.text.clone()));
+                }
+                RowShown::Asking {
+                    question,
+                    cancel,
+                    restore,
+                } => {
+                    got.push(("restore-question", question.clone()));
+                    got.push(("button-cancel", cancel.text.clone()));
+                    got.push(("button-restore", restore.text.clone()));
+                }
+                RowShown::Done { text, button, .. } => {
+                    got.push(("restore-done", text.clone()));
+                    got.push(("button-restore-ask", button.text.clone()));
+                }
+            }
+        }
+        let mut ids: Vec<&str> = got.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 8, "the eight texts: {ids:?}");
+        for (id, text) in got {
+            assert_eq!(text, eo(id), "{id}");
+        }
+    });
+}
+
+/// The rectangles of the widgets with the IDs `names`, in that order.
+fn defaults_rects(sim: &mut Sim, names: &[&str]) -> Vec<Rectangle> {
+    names.iter().map(|n| rect(sim, n)).collect()
+}
+
+/// A popup so wide that no text of the page wraps. The page sets no
+/// maximum width, so every text in it lies on a single line.
+const UNWRAPPED: f32 = 100_000.0;
+
+/// The height of one line of a text that is `wrapped` high on the page
+/// and `alone` high when nothing makes it wrap. The line count is the
+/// ratio of the two, rounded, so that a few px of rounding in the layout
+/// do not change it.
+fn line_height(wrapped: f32, alone: f32) -> f32 {
+    let lines = (wrapped / alone).round().max(1.0);
+    wrapped / lines
+}
+
+/// At the narrowest and the widest popup, the Defaults card showing its
+/// row lies below the Show Sensors card. The row's text starts 14 px right
+/// of the card's left edge, the sub text starts under it at the same left
+/// edge with lines less tall than the label's, "Restore…" ends at the
+/// row's right content edge, and the button and the block of text and sub
+/// text share their vertical center within one pixel. At 360 the sub text
+/// wraps to two lines, so its height alone says nothing about its size:
+/// the test divides it by its line count, which it learns from the same
+/// row laid out so wide that nothing wraps.
+#[test]
+fn c_applet_popup_67() {
+    puron_testkit::limit("C-applet.popup-67", LIMIT, || {
+        let plan = defaults_plan(DefaultsRow::Idle);
+        let mut wide = sim(&plan, UNWRAPPED);
+        let label_alone = rect(&mut wide, "defaults-text").height;
+        let sub_alone = rect(&mut wide, "defaults-description").height;
+        for width in [NARROW, WIDE] {
+            let mut sim = sim(&plan, width);
+            let r = defaults_rects(
+                &mut sim,
+                &[
+                    "card-5",
+                    "card-6",
+                    "item-defaults",
+                    "defaults-label",
+                    "defaults-text",
+                    "defaults-description",
+                    "defaults-ask",
+                ],
+            );
+            let (show, card, item, block, label, sub, ask) =
+                (r[0], r[1], r[2], r[3], r[4], r[5], r[6]);
+            assert!(
+                card.y >= show.y + show.height - TOL,
+                "width {width}: card {card:?} over Show Sensors {show:?}"
+            );
+            assert!(
+                near(label.x - card.x, 14.0, TOL),
+                "width {width}: label {label:?} card {card:?}"
+            );
+            assert!(
+                sub.y >= label.y + label.height - TOL,
+                "width {width}: sub text {sub:?} over label {label:?}"
+            );
+            assert!(
+                near(sub.x, label.x, TOL),
+                "width {width}: {sub:?} {label:?}"
+            );
+            let sub_line = line_height(sub.height, sub_alone);
+            let label_line = line_height(label.height, label_alone);
+            assert!(
+                sub_line < label_line,
+                "width {width}: sub text line {sub_line} of {sub:?} not less than \
+                 label line {label_line} of {label:?}"
+            );
+            assert!(
+                near(ask.x + ask.width, item.x + item.width, TOL),
+                "width {width}: button {ask:?} item {item:?}"
+            );
+            assert!(
+                near(mid_y(ask), mid_y(block), 1.0),
+                "width {width}: button {ask:?} text block {block:?}"
+            );
+        }
+    });
+}
+
+/// At the narrowest and the widest popup, the question starts where the
+/// row's text starts at that width and ends within the row's content, so
+/// that it wraps at 360. The two buttons lie 8 px under the question,
+/// "Cancel" ends 8 px before "Restore" begins, and "Restore" ends at the
+/// row's right content edge.
+#[test]
+fn c_applet_popup_68() {
+    puron_testkit::limit("C-applet.popup-68", LIMIT, || {
+        let idle = defaults_plan(DefaultsRow::Idle);
+        let asking = defaults_plan(DefaultsRow::Asking);
+        for width in [NARROW, WIDE] {
+            let label = rect(&mut sim(&idle, width), "defaults-text");
+            let mut sim = sim(&asking, width);
+            let r = defaults_rects(
+                &mut sim,
+                &[
+                    "item-defaults",
+                    "defaults-question",
+                    "defaults-cancel",
+                    "defaults-restore",
+                ],
+            );
+            let (item, question, cancel, restore) = (r[0], r[1], r[2], r[3]);
+            let right = item.x + item.width;
+            assert!(
+                near(question.x, label.x, TOL),
+                "width {width}: question {question:?} row text {label:?}"
+            );
+            assert!(
+                question.x + question.width <= right + TOL,
+                "width {width}: question {question:?} past {right}"
+            );
+            let bottom = question.y + question.height;
+            for b in [cancel, restore] {
+                assert!(
+                    near(b.y - bottom, 8.0, TOL),
+                    "width {width}: button {b:?} question {question:?}"
+                );
+            }
+            assert!(
+                near(restore.x - (cancel.x + cancel.width), 8.0, TOL),
+                "width {width}: Cancel {cancel:?} Restore {restore:?}"
+            );
+            assert!(
+                near(restore.x + restore.width, right, TOL),
+                "width {width}: Restore {restore:?} right edge {right}"
+            );
         }
     });
 }

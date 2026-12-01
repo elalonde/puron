@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 
-use puron_config::{Config, Delivery, Loaded, ProblemKind, StoreResult, Value, PINNED};
+use puron_config::{
+    Config, Delivery, Loaded, ProblemKind, ResetResult, StoreResult, Value, PINNED,
+};
 use puron_core::menu::{self, Key, Menu, Report, Shown, Update};
 use puron_core::panel::{self, Panel, State};
 use puron_core::pins;
@@ -23,7 +25,7 @@ use puron_engine::registry;
 
 use crate::about::{self, Package};
 use crate::copy;
-use crate::settings;
+use crate::settings::{self, DefaultsRow};
 
 /// The calls that `App` makes on the engine. `Engine` implements it; the
 /// tests use a fake.
@@ -291,8 +293,13 @@ pub struct App {
     /// The text typed into the page's number field and not yet taken.
     typed: Option<String>,
     /// The latest store of a control's setting failed; the page shows a
-    /// notice until a later one succeeds.
+    /// notice until a later one succeeds. A failed restore of the
+    /// defaults shows it too.
     notice: bool,
+    /// What the Defaults card of the Settings page shows: its row, the
+    /// question that "Restore…" asks, or the text that says the defaults
+    /// were restored. Leaving or opening the page puts the row back.
+    defaults: DefaultsRow,
 }
 
 fn kind_word(k: ProblemKind) -> &'static str {
@@ -336,6 +343,7 @@ impl App {
             values: Settings::default(),
             typed: None,
             notice: false,
+            defaults: DefaultsRow::Idle,
         }
     }
 
@@ -366,13 +374,14 @@ impl App {
     /// shows, the text being typed into the number field, whether the
     /// latest store failed, and for the state lines under the provider
     /// switches the applied settings, the state of each source and the
-    /// number of drive readings in the latest snapshot, and the package
-    /// kind.
+    /// number of drive readings in the latest snapshot, the package
+    /// kind, and what the Defaults card shows.
     pub fn settings_input(&self) -> settings::Input {
         settings::Input {
             values: self.values.clone(),
             typed: self.typed.clone(),
             notice: self.notice,
+            defaults: self.defaults,
             applied: self.settings.clone(),
             sources: about::sources(self.last.as_ref(), &self.settings),
             drive_count: settings::drive_count(self.last.as_ref()),
@@ -413,6 +422,9 @@ impl App {
         if matches!(event, Event::Back | Event::PopupClosed) {
             let stores = settings::leave(&mut self.values, &mut self.typed);
             self.store_settings(stores, &mut out);
+            // A question left open, or the text that the defaults were
+            // restored, does not outlive the page.
+            self.defaults = DefaultsRow::Idle;
         }
         match event {
             Event::Start => self.start(&mut out),
@@ -432,10 +444,22 @@ impl App {
                 self.page = Page::Settings;
                 self.values = self.settings.clone();
                 self.typed = None;
+                self.defaults = DefaultsRow::Idle;
             }
+            Event::Edit(settings::Edit::RestoreConfirmed) => self.restore(&mut out),
             Event::Edit(e) => {
+                // "Restore…" takes the typed text first, as leaving the
+                // page does, and then asks; "Cancel" only puts the row back.
+                let row = match e {
+                    settings::Edit::RestoreAsked => Some(DefaultsRow::Asking),
+                    settings::Edit::RestoreCancelled => Some(DefaultsRow::Idle),
+                    _ => None,
+                };
                 let stores = settings::edit(&mut self.values, &mut self.typed, e);
                 self.store_settings(stores, &mut out);
+                if let Some(row) = row {
+                    self.defaults = row;
+                }
             }
             Event::PopupClosed => {}
             Event::HomepageLink => self.open_url(menu::HOMEPAGE_URL, &mut out),
@@ -500,6 +524,59 @@ impl App {
             self.notice = result == StoreResult::Failed;
             out.push(Output::Setting { key, value, result });
         }
+    }
+
+    /// Handles the question's "Restore" on the Settings page: removes
+    /// every setting from the config, so that each one takes its default.
+    ///
+    /// Only the page and the pinned list change here. Every other setting
+    /// applies later, when the config watch reports each removed entry and
+    /// `delivery` acts on the fields that differ, as for a change made on
+    /// the page; applying them here too would restart providers twice. No
+    /// engine command is sent.
+    ///
+    /// When the reset fails, the page keeps its values and shows the
+    /// notice of a failed store, and the failure is not logged, as for a
+    /// control's failed store. Entries that were removed all the same
+    /// still apply through the watch, and the pins start again when the
+    /// pinned list was among them.
+    fn restore(&mut self, out: &mut Vec<Output>) {
+        self.typed = None;
+        match self.config.reset() {
+            ResetResult::Reset => {
+                self.notice = false;
+                self.values = Settings::default();
+                self.restart_pins(out);
+                self.defaults = DefaultsRow::Done;
+            }
+            ResetResult::Failed(left) => {
+                self.notice = true;
+                self.defaults = DefaultsRow::Idle;
+                if !left.contains(&PINNED) {
+                    self.restart_pins(out);
+                }
+            }
+        }
+    }
+
+    /// Puts the pinned list back as on a new install, after the config's
+    /// pinned list was removed: the lines that `Shown::new_install_pins`
+    /// picks from the rows shown now are pinned in memory, and each later
+    /// snapshot picks them again until the first pin click stores a list.
+    ///
+    /// A store that failed before is dropped, so that the old list is not
+    /// written back at the next snapshot. The settings' own pinned list is
+    /// cleared now, so that the watch's report of the removal changes no
+    /// field and asks for no poll. The panel forgets its icons, labels and
+    /// box widths, so that every box starts again at the usual width of
+    /// its class, and the popup is laid out again for its check marks.
+    fn restart_pins(&mut self, out: &mut Vec<Output>) {
+        self.pin_phase = PinPhase::NewInstall;
+        self.pinned = self.shown.new_install_pins();
+        self.store_pending = false;
+        self.settings.pinned = None;
+        self.panel.state = State::default();
+        self.layout(false, out);
     }
 
     /// Records `e` in `out` and logs it. `diag::event` drops it while

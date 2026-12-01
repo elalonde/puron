@@ -87,6 +87,36 @@ pub const KEYS: [&str; 23] = [
     PINNED,
 ];
 
+/// The order in which `Config::reset` removes the entries: `pinned` first,
+/// then the other keys in the order of [`KEYS`]. With `pinned` gone first,
+/// a reset cut short by a crash already counts as a new install for the
+/// pins, and the keys it did not reach keep valid values.
+pub const RESET_ORDER: [&str; 23] = [
+    PINNED,
+    POLL_INTERVAL_SECS,
+    SHOW_PANEL_ICONS,
+    SHOW_PANEL_LABELS,
+    PANEL_TEXT_SIZE,
+    DOCK_TEXT_SIZE,
+    TEMPERATURE_UNIT,
+    SHOW_TEMPERATURE_UNIT,
+    SHOW_ROTATION_RATE_UNIT,
+    SHOW_VOLTAGE_UNIT,
+    SHOW_POWER_UNIT,
+    SHOW_DECIMALS,
+    PROVIDER_LM_SENSORS,
+    PROVIDER_LIQUIDCTL,
+    PROVIDER_NVIDIA,
+    PROVIDER_UDISKS2,
+    PROVIDER_NVME,
+    PROVIDER_LM_SENSORS_DRIVES,
+    SHOW_TEMPERATURE,
+    SHOW_ROTATION_RATE,
+    SHOW_VOLTAGE,
+    SHOW_POWER,
+    DEBUG_LOGGING,
+];
+
 /// Why an entry could not be used as stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProblemKind {
@@ -138,6 +168,14 @@ pub enum Value {
 pub enum StoreResult {
     Stored,
     Failed,
+}
+
+/// What `Config::reset` did: every entry removed, or the keys whose
+/// entries are left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResetResult {
+    Reset,
+    Failed(Vec<&'static str>),
 }
 
 /// What a watch passes to its callback for one change: the keys whose
@@ -281,6 +319,41 @@ impl Config {
         match result {
             Ok(()) => StoreResult::Stored,
             Err(_) => StoreResult::Failed,
+        }
+    }
+
+    /// Removes the entry of every key in [`RESET_ORDER`], so that each key
+    /// takes its default as on a new install. No entry gets a value: only a
+    /// missing `pinned` entry tells the applet that the user never chose
+    /// pins, so writing the default list would end the new install.
+    /// Files that are not keys stay, and the settings directory is neither
+    /// created nor removed.
+    ///
+    /// An entry that does not exist counts as removed. A removal that
+    /// fails does not stop the others; the result then lists the keys
+    /// whose entries are left, in the order tried. Without a configuration
+    /// root nothing is touched and every key is listed.
+    ///
+    /// cosmic-config can only write an entry, not remove one, so the
+    /// entries are unlinked here. Each unlink is complete or not done, so
+    /// a crash part way leaves every entry valid; a second reset finishes
+    /// the job.
+    pub fn reset(&self) -> ResetResult {
+        let Some(dir) = self.user_dir() else {
+            return ResetResult::Failed(RESET_ORDER.to_vec());
+        };
+        let left: Vec<&'static str> = RESET_ORDER
+            .iter()
+            .copied()
+            .filter(|key| match std::fs::remove_file(dir.join(key)) {
+                Ok(()) => false,
+                Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+            })
+            .collect();
+        if left.is_empty() {
+            ResetResult::Reset
+        } else {
+            ResetResult::Failed(left)
         }
     }
 

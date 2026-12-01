@@ -3,10 +3,18 @@
 //! page: the entry "Settings" of the temperatures shows it, and its
 //! "Back" returns, as for the About page.
 //!
-//! The page has 20 items, numbered from 1 in the order they are shown,
-//! in five sections. Messages and the tables below address items by that
-//! number. `plan` describes the page as data, which the tests read
-//! without a display, and `view` turns a plan into widgets.
+//! The page has 21 items in five sections. Items 1 to 20 are numbered
+//! from 1 in the order they are shown; "Show Label on Panel", added
+//! later, has the number 21 although it is shown third, so that the
+//! other items kept their numbers. Messages and the tables below address
+//! items by number. `plan` describes the page as data, which the tests
+//! read without a display, and `view` turns a plan into widgets.
+//!
+//! After the five sections comes the Defaults card. Its one row has the
+//! button "Restore…", which first asks in place of the row; its "Restore"
+//! removes every stored setting and the pinned sensors, so that Puron is
+//! as on a new install, and the row then says so until the page is left.
+//! The card is not an item: it has no number and no setting of its own.
 //!
 //! The page holds no state of its own. `app::App` keeps the values the
 //! controls show and the text being typed into the number field, and
@@ -63,6 +71,8 @@ pub struct Input {
     pub drive_count: usize,
     /// The kind of package this program was built for.
     pub package: Package,
+    /// The state of the Defaults card's row.
+    pub defaults: DefaultsRow,
 }
 
 /// The number of readings in `last` that lm-sensors read from a drive's
@@ -154,6 +164,7 @@ pub enum Entry {
     /// The line shown while the latest store of a setting has failed.
     Notice(String),
     Section(Section),
+    Defaults(Defaults),
 }
 
 /// The page's entries in the order they are drawn.
@@ -192,6 +203,14 @@ impl Plan {
             _ => None,
         })
     }
+
+    /// The Defaults card.
+    pub fn defaults(&self) -> Option<&Defaults> {
+        self.entries.iter().find_map(|e| match e {
+            Entry::Defaults(d) => Some(d),
+            _ => None,
+        })
+    }
 }
 
 /// The new value a switch or a list gives.
@@ -220,6 +239,73 @@ pub enum Edit {
     Plus,
     /// The number field's − button.
     Minus,
+    /// The button "Restore…" of the Defaults card, which asks whether to
+    /// restore the defaults.
+    RestoreAsked,
+    /// The button "Cancel" of that question.
+    RestoreCancelled,
+    /// The button "Restore" of that question.
+    RestoreConfirmed,
+}
+
+/// The state of the Defaults card's one row. `app::App` holds it; the
+/// page only draws it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DefaultsRow {
+    /// The row's text and sub text with the button "Restore…".
+    #[default]
+    Idle,
+    /// The question, with "Cancel" and "Restore", in place of the row.
+    Asking,
+    /// The text that says the defaults were restored, with "Restore…",
+    /// until the page is left.
+    Done,
+}
+
+/// How a button of the Defaults card is drawn: libcosmic's standard
+/// button, or its suggested one in the accent color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Standard,
+    Suggested,
+}
+
+/// A button of the Defaults card: its text, its style and its message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub text: String,
+    pub style: ButtonStyle,
+    pub edit: Edit,
+}
+
+/// What the Defaults card's row shows in each state of [`DefaultsRow`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowShown {
+    Idle {
+        label: String,
+        description: String,
+        button: Button,
+    },
+    Asking {
+        question: String,
+        cancel: Button,
+        restore: Button,
+    },
+    Done {
+        text: String,
+        role: Role,
+        button: Button,
+    },
+}
+
+/// The Defaults card, the last of the page: a heading with its tile, as
+/// the sections have, and one row that restores every setting.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Defaults {
+    pub heading: String,
+    pub icon: &'static str,
+    pub role: Role,
+    pub row: RowShown,
 }
 
 /// The widget message of a click or a keystroke on the page.
@@ -304,6 +390,53 @@ pub const SECTION_LOOKS: [(&str, Role); 5] = [
     ("drive-harddisk-system-symbolic", Role::Indigo),
     ("puron-temperature-symbolic", Role::Green),
 ];
+
+/// The icon and color role of the Defaults card's tile: a counter-clockwise
+/// arrow from the COSMIC icon theme, in the warning color, because its
+/// button undoes every choice the user made.
+pub const DEFAULTS_LOOK: (&str, Role) = ("document-revert-symbolic", Role::Warning);
+
+/// The Defaults card in the state `row`. "Restore…" asks first; the
+/// question's "Restore" is the suggested button, in the accent.
+fn defaults_card(row: DefaultsRow) -> Defaults {
+    let ask = || Button {
+        text: fl!("button-restore-ask"),
+        style: ButtonStyle::Standard,
+        edit: Edit::RestoreAsked,
+    };
+    let row = match row {
+        DefaultsRow::Idle => RowShown::Idle {
+            label: fl!("label-restore-defaults"),
+            description: fl!("desc-restore-defaults"),
+            button: ask(),
+        },
+        DefaultsRow::Asking => RowShown::Asking {
+            question: fl!("restore-question"),
+            cancel: Button {
+                text: fl!("button-cancel"),
+                style: ButtonStyle::Standard,
+                edit: Edit::RestoreCancelled,
+            },
+            restore: Button {
+                text: fl!("button-restore"),
+                style: ButtonStyle::Suggested,
+                edit: Edit::RestoreConfirmed,
+            },
+        },
+        DefaultsRow::Done => RowShown::Done {
+            text: fl!("restore-done"),
+            role: Role::Accent,
+            button: ask(),
+        },
+    };
+    let (icon, role) = DEFAULTS_LOOK;
+    Defaults {
+        heading: fl!("section-defaults"),
+        icon,
+        role,
+        row,
+    }
+}
 
 /// The state line of item `item`, or `None` for an item that is not a
 /// provider switch. The first case that holds decides:
@@ -444,7 +577,7 @@ fn unit_items() -> Vec<String> {
 }
 
 /// The setting in `s` that the switch of item `item` changes. `None` for
-/// an item without a switch (1, 3, 4 and 5) or a number outside 1 to 20.
+/// an item without a switch (1, 3, 4 and 5) or a number outside 1 to 21.
 fn switch(s: &mut Settings, item: usize) -> Option<&mut bool> {
     Some(match item {
         2 => &mut s.show_panel_icons,
@@ -624,6 +757,11 @@ pub fn edit(values: &mut Settings, typed: &mut Option<String>, e: Edit) -> Vec<S
         // focus first. The focus loss therefore drops an empty text as
         // leaving does; taking it would store the 1 that it reads as.
         Edit::FocusLost => leave(values, typed),
+        // "Restore…" takes a typed interval first, as leaving the page
+        // does, so that the value the user typed is not lost when the
+        // question is cancelled. The reset itself is `app::App`'s.
+        Edit::RestoreAsked => leave(values, typed),
+        Edit::RestoreCancelled | Edit::RestoreConfirmed => Vec::new(),
     }
 }
 
@@ -717,6 +855,7 @@ pub fn plan(input: &Input) -> Plan {
             items,
         }));
     }
+    entries.push(Entry::Defaults(defaults_card(input.defaults)));
     Plan {
         entries,
         side_padding: PAGE_SIDE_PADDING,
@@ -747,7 +886,12 @@ pub fn clicked(_plan: &Plan, clicked: Clicked) -> Reply {
 /// everything below that line, `scroll` is the scroll area, `input` the
 /// number field's text input and `notice` the line that reports a failed
 /// store. `card-<S>` is the card of section S, and `card-<S>-divider-<K>`
-/// the line under its K-th item.
+/// the line under its K-th item. The Defaults card is section 6; its row
+/// is `item-defaults`, and in it `defaults-label` holds the row's text
+/// `defaults-text` over its sub text `defaults-description`,
+/// `defaults-ask` is the button "Restore…", `defaults-question` the
+/// question, `defaults-cancel` and `defaults-restore` its buttons, and
+/// `defaults-done` the text shown after a restore.
 pub fn id(name: impl Into<String>) -> Id {
     Id::new(name.into())
 }
@@ -835,22 +979,141 @@ const ITEM_DIVIDER_INSET: f32 = 14.0;
 /// Section `s`'s heading (counted from 1): its tile, then its text, as the
 /// section headings of the temperatures are drawn. The tile is
 /// `tile-<s>`, its icon `tile-icon-<s>` and the text `heading-<s>`.
-fn heading_block<'a>(s: usize, sec: &'a Section) -> cosmic::Element<'a, Clicked> {
+fn heading_block<'a>(
+    s: usize,
+    heading: &'a str,
+    icon: &'static str,
+    role: Role,
+) -> cosmic::Element<'a, Clicked> {
     let tile = look::icon_tile(
-        sec.icon,
-        sec.role,
+        icon,
+        role,
         id(format!("tile-{s}")),
         id(format!("tile-icon-{s}")),
     );
     row::with_children(vec![
         tile,
-        container(text::heading(sec.heading.as_str()))
+        container(text::heading(heading))
             .id(id(format!("heading-{s}")))
             .into(),
     ])
     .spacing(look::TILE_GAP)
     .align_y(Alignment::Center)
     .into()
+}
+
+/// Section `s` (counted from 1) from its heading block and its card, in
+/// the layout of libcosmic's settings section, the heading 8 px above the
+/// card. It is built here so that the card has an ID of its own, `card-<s>`;
+/// the section is `section-<s>`.
+fn section<'a>(
+    s: usize,
+    heading: cosmic::Element<'a, Clicked>,
+    card: container::Container<'a, Clicked, cosmic::Theme, cosmic::Renderer>,
+) -> cosmic::Element<'a, Clicked> {
+    let section: cosmic::Element<'a, Clicked> = column::with_capacity(2)
+        .spacing(8)
+        .push(heading)
+        .push(container(card).id(id(format!("card-{s}"))))
+        .into();
+    container(section).id(id(format!("section-{s}"))).into()
+}
+
+/// The space in px between the question of the Defaults card and its
+/// buttons, and between the two buttons. It is fixed, unlike the theme's
+/// spacing, which changes with the desktop's density.
+const QUESTION_GAP: f32 = 8.0;
+
+/// A button of the Defaults card, in a container with the ID `name`.
+fn defaults_button<'a>(b: &'a Button, name: &str) -> cosmic::Element<'a, Clicked> {
+    let widget = match b.style {
+        ButtonStyle::Standard => button::standard(b.text.as_str()),
+        ButtonStyle::Suggested => button::suggested(b.text.as_str()),
+    };
+    container(widget.on_press(Clicked::Edit(b.edit.clone())))
+        .id(id(name))
+        .into()
+}
+
+/// The Defaults card's row as `row` shows it.
+///
+/// Idle is laid out as libcosmic's settings item with a description: the
+/// label in body text over the smaller sub text, 2 px apart, in a block
+/// that fills the room beside the button. It is built here, not with
+/// `settings::item::builder`, so that the label and the sub text have IDs.
+/// Asking replaces the row with the question over the two buttons at its
+/// right end. Done puts the done text, in the accent, in place of the
+/// label and the sub text. Every text wraps, so the row is never wider
+/// than the page.
+fn defaults_row<'a>(row: &'a RowShown) -> cosmic::Element<'a, Clicked> {
+    let content: cosmic::Element<'a, Clicked> = match row {
+        RowShown::Idle {
+            label,
+            description,
+            button,
+        } => {
+            let block = column::with_capacity(2)
+                .spacing(2)
+                .push(
+                    container(text::body(label.as_str()).wrapping(Wrapping::Word))
+                        .id(id("defaults-text")),
+                )
+                .push(
+                    container(text::caption(description.as_str()).wrapping(Wrapping::Word))
+                        .id(id("defaults-description")),
+                )
+                .width(Length::Fill);
+            settings::item_row(vec![
+                container(block)
+                    .id(id("defaults-label"))
+                    .width(Length::Fill)
+                    .into(),
+                defaults_button(button, "defaults-ask"),
+            ])
+            .into()
+        }
+        RowShown::Asking {
+            question,
+            cancel,
+            restore,
+        } => {
+            let buttons = row::with_children(vec![
+                defaults_button(cancel, "defaults-cancel"),
+                defaults_button(restore, "defaults-restore"),
+            ])
+            .spacing(QUESTION_GAP);
+            column::with_capacity(2)
+                .spacing(QUESTION_GAP)
+                .push(
+                    container(
+                        text::body(question.as_str())
+                            .wrapping(Wrapping::Word)
+                            .width(Length::Fill),
+                    )
+                    .id(id("defaults-question"))
+                    .width(Length::Fill),
+                )
+                .push(
+                    container(buttons)
+                        .width(Length::Fill)
+                        .align_x(Alignment::End),
+                )
+                .width(Length::Fill)
+                .into()
+        }
+        RowShown::Done { text, role, button } => settings::item_row(vec![
+            container(look::styled(text.clone(), TextStyle::Body, *role))
+                .id(id("defaults-done"))
+                .width(Length::Fill)
+                .into(),
+            defaults_button(button, "defaults-ask"),
+        ])
+        .into(),
+    };
+    container(content)
+        .id(id("item-defaults"))
+        .width(Length::Fill)
+        .into()
 }
 
 /// Item `n`'s label with its state line under it, 2 px apart: a dot and,
@@ -960,15 +1223,24 @@ pub fn view<'a>(plan: &'a Plan) -> cosmic::Element<'a, Clicked> {
                     .collect();
                 let card =
                     look::divided_card(rows, ITEM_DIVIDER_INSET, &format!("card-{s}"), 0.0, 0.0);
-                // The layout of libcosmic's settings section, the header
-                // 8 px above the card, built here so that the card has an
-                // ID of its own.
-                let section: cosmic::Element<'a, Clicked> = column::with_capacity(2)
-                    .spacing(8)
-                    .push(heading_block(s, sec))
-                    .push(container(card).id(id(format!("card-{s}"))))
+                let heading = heading_block(s, &sec.heading, sec.icon, sec.role);
+                sections.push(section(s, heading, card));
+            }
+            Entry::Defaults(d) => {
+                s += 1;
+                let row = look::card_row(defaults_row(&d.row))
+                    .padding(ITEM_PADDING)
+                    .width(Length::Fill)
                     .into();
-                sections.push(container(section).id(id(format!("section-{s}"))).into());
+                let card = look::divided_card(
+                    vec![row],
+                    ITEM_DIVIDER_INSET,
+                    &format!("card-{s}"),
+                    0.0,
+                    0.0,
+                );
+                let heading = heading_block(s, &d.heading, d.icon, d.role);
+                sections.push(section(s, heading, card));
             }
         }
     }

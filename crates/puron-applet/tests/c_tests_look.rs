@@ -374,7 +374,8 @@ fn about_dump(plan: &Plan) -> String {
 /// A Settings plan as one line per entry, `kind<TAB>texts<TAB>click`: Back,
 /// the separator, the notice, and for each section its heading and then
 /// each item with its label, its tooltip and its list texts, and the
-/// messages its control sends.
+/// messages its control sends. The Defaults card is left out: the dump
+/// file holds the settings and their sections only.
 fn settings_dump(plan: &settings::Plan) -> String {
     let mut out = String::new();
     for e in &plan.entries {
@@ -405,6 +406,7 @@ fn settings_dump(plan: &settings::Plan) -> String {
                     ));
                 }
             }
+            settings::Entry::Defaults(_) => {}
         }
     }
     out
@@ -428,6 +430,7 @@ fn settings_plan() -> settings::Plan {
         values,
         typed: None,
         notice: false,
+        defaults: settings::DefaultsRow::Idle,
         sources: ALL,
         drive_count: 0,
         package: Package::Deb,

@@ -57,10 +57,10 @@ fn text(number: &str, unit: Option<Unit>) -> Text {
 }
 
 /// The message IDs with their English texts, from the testkit's
-/// `fixtures/loc/en.tsv`, which must hold 74 entries.
+/// `fixtures/loc/en.tsv`, which must hold 82 entries.
 fn english() -> Vec<(String, String)> {
     let e = loc::english();
-    assert_eq!(e.len(), 74, "74 entries in en.tsv");
+    assert_eq!(e.len(), 82, "82 entries in en.tsv");
     e
 }
 

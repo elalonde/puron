@@ -11,7 +11,9 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use puron_config::{Config, Delivery, Problem, ProblemKind, StoreResult, Value};
+use puron_config::{
+    Config, Delivery, Problem, ProblemKind, ResetResult, StoreResult, Value, KEYS, RESET_ORDER,
+};
 use puron_core::settings::{Settings, TemperatureUnit, TextSize};
 use puron_testkit::cfg;
 
@@ -617,5 +619,192 @@ fn c_config_12() {
             );
             assert_eq!(fx.entry("panel_text_size"), before, "{content} rewritten");
         }
+    });
+}
+
+/// The files that are not keys, which a reset must leave as they are. The
+/// old row sources hold no `@cpu` pair, so they leave the old CPU source
+/// of a load unset.
+const NOT_KEYS: [(&str, &[u8]); 3] = [
+    ("row_sources", b"[(\"a\", \"b\")]"),
+    ("group_temperature", b"true"),
+    ("unknown_key", b"true"),
+];
+
+/// A reset of the `good` fixture, which also holds three files that are
+/// not keys, returns `Reset` and leaves no entry of the 23 keys; the other
+/// three files keep their bytes, and a new load gives every default with
+/// no pins and no problem. A reset of an empty root returns `Reset` and
+/// changes nothing: the empty settings directory stays empty, and a root
+/// without it does not get one.
+#[test]
+fn c_config_13() {
+    puron_testkit::limit("C-config-13", LIMIT, || {
+        let fx = cfg::build("good");
+        for (name, bytes) in NOT_KEYS {
+            cfg::write(&fx.id_dir().join(name), bytes);
+        }
+        let config = Config::new(&fx.root);
+        assert_eq!(config.reset(), ResetResult::Reset);
+        for key in KEYS {
+            assert!(!fx.id_dir().join(key).exists(), "{key} left");
+        }
+        for (name, bytes) in NOT_KEYS {
+            assert_eq!(fx.entry(name), bytes, "{name} changed");
+        }
+        let loaded = Config::new(&fx.root).load();
+        assert_eq!(loaded.settings, defaults());
+        assert_eq!(loaded.settings.pinned, None);
+        assert_eq!(loaded.problems, vec![]);
+
+        for name in ["empty-none", "empty-cosmic"] {
+            let fx = cfg::build(name);
+            let before = fx.tree();
+            assert_eq!(Config::new(&fx.root).reset(), ResetResult::Reset, "{name}");
+            assert_eq!(fx.tree(), before, "{name}: reset changed the root");
+        }
+    });
+}
+
+/// The value of each key in a settings record, in the order of `KEYS`,
+/// as text, so that `c_config_14` can follow each key over deliveries.
+fn key_values(s: &Settings) -> Vec<String> {
+    vec![
+        format!("{:?}", s.poll_interval_secs),
+        format!("{:?}", s.show_panel_icons),
+        format!("{:?}", s.show_panel_labels),
+        format!("{:?}", s.panel_text_size),
+        format!("{:?}", s.dock_text_size),
+        format!("{:?}", s.temperature_unit),
+        format!("{:?}", s.show_temperature_unit),
+        format!("{:?}", s.show_rotation_rate_unit),
+        format!("{:?}", s.show_voltage_unit),
+        format!("{:?}", s.show_power_unit),
+        format!("{:?}", s.show_decimals),
+        format!("{:?}", s.provider_lm_sensors),
+        format!("{:?}", s.provider_liquidctl),
+        format!("{:?}", s.provider_nvidia),
+        format!("{:?}", s.provider_udisks2),
+        format!("{:?}", s.provider_nvme),
+        format!("{:?}", s.provider_lm_sensors_drives),
+        format!("{:?}", s.show_temperature),
+        format!("{:?}", s.show_rotation_rate),
+        format!("{:?}", s.show_voltage),
+        format!("{:?}", s.show_power),
+        format!("{:?}", s.debug_logging),
+        format!("{:?}", s.pinned),
+    ]
+}
+
+/// A watch on the `good` fixture sees a reset made by a second process.
+/// Deliveries are collected until 2 s pass with none. Together they name
+/// all 23 keys; the first one names `pinned` and has no pins, because the
+/// pins go first; each key moves from its stored value to its default
+/// once and never back; the last record is all defaults.
+#[test]
+fn c_config_14() {
+    puron_testkit::limit("C-config-14", LIMIT, || {
+        if child().as_deref() == Some("reset") {
+            assert_eq!(Config::new(child_root()).reset(), ResetResult::Reset);
+            return;
+        }
+        let fx = cfg::build("good");
+        let config = Config::new(&fx.root);
+        let _ = config.load();
+        let (_watch, rx) = watch(&config);
+        let status = second_process(
+            "c_config_14",
+            &[
+                ("PURON_CFG_CHILD", "reset".as_ref()),
+                ("PURON_CFG_ROOT", fx.root.as_os_str()),
+            ],
+        );
+        assert!(status.success(), "the reset in a new process: {status}");
+        let mut deliveries = Vec::new();
+        while let Ok(d) = rx.recv_timeout(WAIT) {
+            deliveries.push(d);
+        }
+        let first = deliveries.first().expect("at least one delivery");
+        assert!(
+            first.keys.contains(&"pinned"),
+            "first keys {:?}",
+            first.keys
+        );
+        assert_eq!(
+            first.loaded.settings.pinned, None,
+            "pins in the first record"
+        );
+        let mut named: Vec<&str> = deliveries.iter().flat_map(|d| d.keys.clone()).collect();
+        named.sort_unstable();
+        named.dedup();
+        let mut all = KEYS.to_vec();
+        all.sort_unstable();
+        assert_eq!(named, all, "the keys delivered");
+        let old = key_values(&good());
+        let new = key_values(&defaults());
+        let mut done = [false; 23];
+        for (n, d) in deliveries.iter().enumerate() {
+            let now = key_values(&d.loaded.settings);
+            for (i, key) in KEYS.iter().enumerate() {
+                if now[i] == new[i] {
+                    done[i] = true;
+                } else {
+                    assert_eq!(now[i], old[i], "delivery {n}: {key}");
+                    assert!(!done[i], "delivery {n}: {key} back from its default");
+                }
+            }
+        }
+        let last = deliveries.last().expect("a last delivery");
+        assert_eq!(last.loaded.settings, defaults());
+    });
+}
+
+/// Set in the second process of `c_config_15`.
+const NO_ROOT: &str = "PURON_CFG_NO_ROOT";
+
+/// A reset of a read-only settings directory returns `Failed` with all 23
+/// keys within 2 s and changes no entry. A reset with no configuration
+/// root, run in a second process without `HOME`, `XDG_CONFIG_HOME`,
+/// `FLATPAK_ID` and `HOST_XDG_CONFIG_HOME`, also returns `Failed` with the
+/// 23 keys and writes nothing in its current directory.
+#[test]
+fn c_config_15() {
+    puron_testkit::limit("C-config-15", LIMIT, || {
+        if std::env::var_os(NO_ROOT).is_some() {
+            assert_eq!(puron_config::user_root(), None);
+            assert_eq!(
+                Config::user().reset(),
+                ResetResult::Failed(RESET_ORDER.to_vec())
+            );
+            return;
+        }
+        not_root();
+        let fx = cfg::build("readonly");
+        let before = fx.tree();
+        let config = Config::new(&fx.root);
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(config.reset());
+        });
+        let result = rx.recv_timeout(WAIT).expect("reset returns within 2 s");
+        assert_eq!(result, ResetResult::Failed(RESET_ORDER.to_vec()));
+        assert_eq!(fx.tree(), before, "reset changed an entry");
+
+        let cwd = puron_testkit::temp_dir("cfg-reset-noroot");
+        let status = puron_testkit::rerun_self("c_config_15")
+            .env(NO_ROOT, "1")
+            .env_remove("HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("FLATPAK_ID")
+            .env_remove("HOST_XDG_CONFIG_HOME")
+            .current_dir(&cwd)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("run the second process");
+        assert!(status.success(), "the second process: {status}");
+        let left = std::fs::read_dir(&cwd)
+            .expect("read the current directory")
+            .count();
+        assert_eq!(left, 0, "written in the current directory");
     });
 }
