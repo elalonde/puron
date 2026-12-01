@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use crate::format::{format, Text, TEMPERATURE_DIGITS, VOLTAGE_POWER_DIGITS};
 use crate::menu::{icon_kind, IconKind, Shown};
 use crate::rows::{class_of_identity, Class};
-use crate::settings::{Settings, TemperatureUnit, TextSize};
+use crate::settings::{Settings, TemperatureUnit};
 
 /// The padding in pixels on each side of an item's label when panel icons
 /// are shown.
@@ -69,35 +69,23 @@ pub struct State {
     pub box_keys: Option<BoxKeys>,
 }
 
-/// The settings that change the panel's value texts or their size. When
-/// any of them differs from the ones the box memory was built under, the
-/// memory is emptied: a box grown for one unit or text size would
-/// otherwise stay too wide under another.
+/// The settings whose change empties the box memory: only the temperature
+/// unit, the one setting that changes how many digits a value has (45°C
+/// is 113°F), so a box grown in one unit would stay too wide in the
+/// other. Every other setting keeps the memory, the decimals, the unit
+/// switches and the text sizes among them, so that a change of one of
+/// them does not make the panel jump: each box keeps its digits and takes
+/// the form and size of the new settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxKeys {
     pub temperature_unit: TemperatureUnit,
-    pub show_decimals: bool,
-    pub show_temperature_unit: bool,
-    pub show_rotation_rate_unit: bool,
-    pub show_voltage_unit: bool,
-    pub show_power_unit: bool,
-    pub panel_text_size: TextSize,
-    pub dock_text_size: TextSize,
 }
 
 impl BoxKeys {
     /// The box keys of `settings`.
     pub fn of(settings: &Settings) -> BoxKeys {
-        let s = settings;
         BoxKeys {
-            temperature_unit: s.temperature_unit,
-            show_decimals: s.show_decimals,
-            show_temperature_unit: s.show_temperature_unit,
-            show_rotation_rate_unit: s.show_rotation_rate_unit,
-            show_voltage_unit: s.show_voltage_unit,
-            show_power_unit: s.show_power_unit,
-            panel_text_size: s.panel_text_size,
-            dock_text_size: s.dock_text_size,
+            temperature_unit: settings.temperature_unit,
         }
     }
 }
@@ -256,8 +244,8 @@ impl Panel {
         old: &State,
     ) -> Panel {
         let keys = BoxKeys::of(settings);
-        // A changed unit, decimal setting or text size starts every box
-        // again. The state at start-up has no keys and nothing to empty.
+        // A changed temperature unit starts every box again. The state at
+        // start-up has no keys and nothing to empty.
         let memory = if old.box_keys.as_ref().is_some_and(|k| *k != keys) {
             BTreeMap::new()
         } else {

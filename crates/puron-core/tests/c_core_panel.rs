@@ -705,12 +705,13 @@ fn c_core_panel_22() {
 /// A setting's name, a change of it, and the fan item that follows.
 type Change = (&'static str, fn(&mut Settings), &'static str);
 
-/// From a state whose fan box has grown to five digits, a change of any
-/// of the eight settings that change the value texts or their size starts
-/// every box again: with the fan at 0 the box is back at four digits.
-/// A change of another setting keeps the grown box. A start counts the
-/// value shown at once, so 12000 rpm under a new text size keeps five
-/// digits, and the next call with the same settings is no new start.
+/// From a state whose fan box has grown to five digits, a change of the
+/// temperature unit starts every box again: with the fan at 0 the box is
+/// back at four digits. A change of any other setting, the decimals, the
+/// unit switches and the text sizes among them, keeps the grown box; a
+/// hidden unit only drops the unit from the box text. A start counts the
+/// value shown at once, so 12000 rpm under the new unit keeps five digits,
+/// and the next call with the same settings is no new start.
 #[test]
 fn c_core_panel_23() {
     puron_testkit::limit("C-core.panel-23", LIMIT, || {
@@ -722,36 +723,36 @@ fn c_core_panel_23() {
                 |s| s.temperature_unit = TemperatureUnit::Fahrenheit,
                 "0rpm 8888rpm",
             ),
-            ("show_decimals", |s| s.show_decimals = true, "0rpm 8888rpm"),
+            ("show_decimals", |s| s.show_decimals = true, "0rpm 88888rpm"),
             (
                 "show_temperature_unit",
                 |s| s.show_temperature_unit = false,
-                "0rpm 8888rpm",
+                "0rpm 88888rpm",
             ),
             (
                 "show_rotation_rate_unit",
                 |s| s.show_rotation_rate_unit = false,
-                "0 8888",
+                "0 88888",
             ),
             (
                 "show_voltage_unit",
                 |s| s.show_voltage_unit = false,
-                "0rpm 8888rpm",
+                "0rpm 88888rpm",
             ),
             (
                 "show_power_unit",
                 |s| s.show_power_unit = false,
-                "0rpm 8888rpm",
+                "0rpm 88888rpm",
             ),
             (
                 "panel_text_size",
                 |s| s.panel_text_size = TextSize::Px20,
-                "0rpm 8888rpm",
+                "0rpm 88888rpm",
             ),
             (
                 "dock_text_size",
                 |s| s.dock_text_size = TextSize::Px10,
-                "0rpm 8888rpm",
+                "0rpm 88888rpm",
             ),
             (
                 "poll_interval_secs",
@@ -771,10 +772,15 @@ fn c_core_panel_23() {
             let p = run(&fan_at(0.0), &all_pins(), &s, &from.state);
             assert_eq!(fan_box(&p), want, "after a change of {key}");
         }
-        let px20 = settings_with(|s| s.panel_text_size = TextSize::Px20);
-        let at_12000 = run(&fan_at(12000.0), &all_pins(), &px20, &grown(&base).state);
+        let fahrenheit = settings_with(|s| s.temperature_unit = TemperatureUnit::Fahrenheit);
+        let at_12000 = run(
+            &fan_at(12000.0),
+            &all_pins(),
+            &fahrenheit,
+            &grown(&base).state,
+        );
         assert_eq!(fan_box(&at_12000), "12000rpm 88888rpm");
-        let again = run(&fan_at(0.0), &all_pins(), &px20, &at_12000.state);
+        let again = run(&fan_at(0.0), &all_pins(), &fahrenheit, &at_12000.state);
         assert_eq!(fan_box(&again), "0rpm 88888rpm");
     });
 }

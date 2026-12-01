@@ -646,9 +646,10 @@ impl App {
     /// change of whether unit suffixes are shown lays out at once. A change
     /// of the panel icons, or a pinned list taken from another process
     /// during `NewInstall`, rebuilds only the panel. So does a change of a
-    /// text size, so that every value's box starts again at the width of
-    /// the new size; the panel button reads the size itself from the
-    /// settings at its next drawing, which the new settings cause.
+    /// text size, so that every value's box is drawn again at the new
+    /// size with the digits it had; the panel button reads the size itself
+    /// from the settings at its next drawing, which the new settings
+    /// cause.
     fn delivery(&mut self, d: Delivery, out: &mut Vec<Output>) {
         // A list written from outside during a new install is taken as a
         // stored one, so that a click builds on it instead of replacing it.
@@ -691,9 +692,8 @@ impl App {
             .iter()
             .any(|e| registry::switch(n, e.provider));
         // A new text size needs new panel items, as a change of the panel
-        // icons does: the same lines give the same items, but every value's
-        // box starts again at the width of the new size, and a box grown
-        // under the old size gives up its extra width.
+        // icons does: the same lines give the same items, and every value's
+        // box keeps its digits but is drawn again at the new size.
         let icons =
             icons || o.panel_text_size != n.panel_text_size || o.dock_text_size != n.dock_text_size;
         if interval {

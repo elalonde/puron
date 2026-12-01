@@ -1082,13 +1082,14 @@ fn kinds_snapshot(rpm: f64) -> puron_engine::engine::Snapshot {
 /// With only the fan of kinds.json pinned, the app starts (the fan shows
 /// "⚠" in a four-digit box), then gets the fan at 12000 rpm and at 0: the
 /// box grows to five digits and keeps them. A new panel text size makes
-/// new panel items at once, whose box is back at four digits, and the
-/// next reading at 0 keeps four. A second app on the same config, after
-/// the first has stopped, starts with four digits again: no box is
-/// stored with the settings.
+/// new panel items at once, whose box keeps its five digits, and so does
+/// hiding the fan's unit, which only drops the unit. A new temperature
+/// unit waits for the next reading, which starts the box again at four
+/// digits. A second app on the same config, after the first has stopped,
+/// starts with four digits again: no box is stored with the settings.
 #[test]
 fn c_applet_app_34() {
-    use puron_core::settings::TextSize;
+    use puron_core::settings::{TemperatureUnit, TextSize};
     puron_testkit::limit("C-applet.app-34", LIMIT, || {
         let c = cfg::build("p5");
         let config = Config::new(c.root.clone());
@@ -1108,20 +1109,37 @@ fn c_applet_app_34() {
             s.panel_text_size = TextSize::Px20
         });
         let out = a.handle(ev);
-        assert_eq!(fan_box(&out), "8888 rpm", "after the new text size");
+        assert_eq!(fan_box(&out), "88888 rpm", "after the new text size");
+        // The two changes below are stored as well as delivered, so the
+        // second app starts with them.
+        let off = puron_config::Value::Bool(false);
+        let stored = config.store(puron_config::SHOW_ROTATION_RATE_UNIT, &off);
+        assert_eq!(stored, StoreResult::Stored);
+        let ev = delivery(&a, &["show_rotation_rate_unit"], |s| {
+            s.show_rotation_rate_unit = false
+        });
+        let out = a.handle(ev);
+        assert_eq!(fan_box(&out), "88888", "after the unit is hidden");
+        let fahrenheit = puron_config::Value::TemperatureUnit(TemperatureUnit::Fahrenheit);
+        let stored = config.store(puron_config::TEMPERATURE_UNIT, &fahrenheit);
+        assert_eq!(stored, StoreResult::Stored);
+        let ev = delivery(&a, &["temperature_unit"], |s| {
+            s.temperature_unit = TemperatureUnit::Fahrenheit
+        });
+        a.handle(ev);
         let out = a.handle(Event::Snapshot(kinds_snapshot(0.0)));
         assert_eq!(
             fan_box(&out),
-            "8888 rpm",
-            "at 0 rpm after the new text size"
+            "8888",
+            "at 0 rpm after the new temperature unit"
         );
         a.handle(Event::Stop);
 
         let h = handle(0);
         let mut b = app(&c.root, &h);
         let out = b.handle(Event::Start);
-        assert_eq!(fan_box(&out), "8888 rpm", "at the second start");
+        assert_eq!(fan_box(&out), "8888", "at the second start");
         let out = b.handle(Event::Snapshot(kinds_snapshot(0.0)));
-        assert_eq!(fan_box(&out), "8888 rpm", "at 0 rpm after the second start");
+        assert_eq!(fan_box(&out), "8888", "at 0 rpm after the second start");
     });
 }
