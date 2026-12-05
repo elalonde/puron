@@ -1920,7 +1920,7 @@ fn all_near(values: &[f32], want: f32) -> bool {
 
 /// With kind labels and icons on, at panel sizes XS, M and XL: each icon
 /// starts 9 px after the content's start or the box before it, a label
-/// starts 6 px after its icon, a box 6 px after its label, and the box of
+/// starts 6 px after its icon, a box 13 px after its label, and the box of
 /// an item with no label 6 px after its icon.
 #[test]
 fn c_applet_panel_38() {
@@ -1941,7 +1941,7 @@ fn c_applet_panel_38() {
                 g.icon_label
             );
             assert!(
-                all_near(&g.label_box, 6.0),
+                all_near(&g.label_box, 13.0),
                 "{size:?}: label to box {:?}",
                 g.label_box
             );
@@ -1975,7 +1975,7 @@ fn c_applet_panel_39() {
 }
 
 /// With kind labels on and icons off: the first label starts 4 px after
-/// the content's start, each box 6 px after its label, and each box ends
+/// the content's start, each box 13 px after its label, and each box ends
 /// 8 px before the next item's first element.
 #[test]
 fn c_applet_panel_40() {
@@ -1997,7 +1997,7 @@ fn c_applet_panel_40() {
             let gap = r[i].x - (r[i - 1].x + r[i - 1].width);
             let (prev, e) = (&plan.elements[i - 1], &plan.elements[i]);
             if is_label(prev) && is_text(e) {
-                assert!(near(gap, 6.0, 0.5), "label to box {gap} at {i}");
+                assert!(near(gap, 13.0, 0.5), "label to box {gap} at {i}");
                 boxes += 1;
             }
             if is_text(prev) {

@@ -50,8 +50,10 @@ pub const ICON_PADDING_VERTICAL: f32 = 5.0;
 pub const LABEL_GAP_AFTER_ICON: f32 = 6.0;
 
 /// On a horizontal panel, the room in px between a kind label and its
-/// item's value box.
-pub const LABEL_GAP_BEFORE_VALUE: f32 = 6.0;
+/// item's value box. It is wider than the room after an icon so that a
+/// label and its value are as far apart as in other COSMIC panel applets
+/// shown beside Puron; with less room the label crowds its value.
+pub const LABEL_GAP_BEFORE_VALUE: f32 = 13.0;
 
 /// Whether the panel runs across the screen or down its side. The
 /// elements are laid out along the panel in this direction.
