@@ -50,10 +50,21 @@ pub const ICON_PADDING_VERTICAL: f32 = 5.0;
 pub const LABEL_GAP_AFTER_ICON: f32 = 6.0;
 
 /// On a horizontal panel, the room in px between a kind label and its
-/// item's value box. It is wider than the room after an icon so that a
-/// label and its value are as far apart as in other COSMIC panel applets
-/// shown beside Puron; with less room the label crowds its value.
-pub const LABEL_GAP_BEFORE_VALUE: f32 = 13.0;
+/// item's value box, with icons on and off. It is wider than the room
+/// after an icon so that a label and its value are as far apart as in
+/// other COSMIC panel applets shown beside Puron; with less room the
+/// label crowds its value.
+pub const LABEL_GAP_BEFORE_VALUE: f32 = 12.0;
+
+/// With kind labels shown on a horizontal panel, the room in px from an
+/// item's value box to the first element of the next item: its icon with
+/// icons on, else its kind label, or its box when it has no label. It
+/// replaces the icon padding before that icon, and the label padding
+/// after the box and before the next item, so that the items sit as far
+/// apart as in other COSMIC panel applets shown beside Puron. Without it
+/// a value would sit closer to the next item's label than to its own.
+/// The two ends of the panel keep their own padding.
+pub const LABEL_ITEM_GAP: f32 = 13.0;
 
 /// Whether the panel runs across the screen or down its side. The
 /// elements are laid out along the panel in this direction.
@@ -502,7 +513,7 @@ fn content<'a, M: 'a>(
 /// The widget of the element at `i` in the plan, with the room around it.
 fn element<'a, M: 'a>(plan: &Plan, i: usize, e: &Element) -> cosmic::Element<'a, M> {
     let size = plan.icon_size;
-    let around = |item: usize| room(plan, Room::Icon { item });
+    let around = |item: usize| room(plan, i, Room::Icon { item });
     match e {
         Element::Icon { item, name } => {
             let icon: cosmic::Element<'a, M> = icon::from_name(*name)
@@ -536,7 +547,7 @@ fn element<'a, M: 'a>(plan: &Plan, i: usize, e: &Element) -> cosmic::Element<'a,
             )
             .id(element_id(i)),
         )
-        .padding(room(plan, Room::Label))
+        .padding(room(plan, i, Room::Label))
         .into(),
         // The box is a column of the box texts' room and the value: as
         // wide as the widest of them and as high as the value. The value
@@ -574,7 +585,7 @@ fn element<'a, M: 'a>(plan: &Plan, i: usize, e: &Element) -> cosmic::Element<'a,
             )
             .id(element_id(i)),
         )
-        .padding(room(plan, Room::Text { item: *item }))
+        .padding(room(plan, i, Room::Text { item: *item }))
         .into(),
     }
 }
@@ -710,12 +721,30 @@ enum Room {
 /// panel, a pin's icon is followed by `LABEL_GAP_AFTER_ICON` instead, a
 /// kind label by `LABEL_GAP_BEFORE_VALUE`, and the box after a kind
 /// label has no label padding before it, so that icon, label and value
-/// read as one item. The empty-state icon keeps its padding: no label
-/// or value follows it.
-fn room(plan: &Plan, element: Room) -> Padding {
+/// read as one item. There, too, the first element of each item after
+/// the first starts `LABEL_ITEM_GAP` after the box before it, and a box
+/// with an item after it has no room of its own on that side, so that
+/// the room between items is the same with icons on and off. The first
+/// element and the last box keep their padding at the panel's ends. The
+/// empty-state icon keeps its padding: no label or value follows it.
+/// `i` is the element's index in the plan.
+fn room(plan: &Plan, i: usize, element: Room) -> Padding {
     let p = plan.icon_padding;
     let pad = plan.padding as f32;
     let labels = plan.kind_labels_on && plan.orientation == Orientation::Horizontal;
+    // A value box always ends its item, so an element right after one
+    // starts the next item, and a box with any element after it is not
+    // the last.
+    let after_box = i
+        .checked_sub(1)
+        .and_then(|j| plan.elements.get(j))
+        .is_some_and(|e| matches!(e, Element::Text { .. }));
+    let lead = |edge: f32| if after_box { LABEL_ITEM_GAP } else { edge };
+    let trail = if i + 1 < plan.elements.len() {
+        0.0
+    } else {
+        pad
+    };
     let has_label = |item: usize| {
         plan.elements
             .iter()
@@ -736,12 +765,13 @@ fn room(plan: &Plan, element: Room) -> Padding {
             left: 0.0,
         },
         (Orientation::Horizontal, Room::Icon { item }) if labels && is_pin(item) => {
-            sides(p, LABEL_GAP_AFTER_ICON)
+            sides(lead(p), LABEL_GAP_AFTER_ICON)
         }
         (Orientation::Horizontal, Room::Icon { .. }) => sides(p, p),
-        (_, Room::Label) if labels => sides(pad, LABEL_GAP_BEFORE_VALUE),
+        (_, Room::Label) if labels => sides(lead(pad), LABEL_GAP_BEFORE_VALUE),
         (_, Room::Label) => sides(pad, pad),
-        (_, Room::Text { item }) if labels && has_label(item) => sides(0.0, pad),
+        (_, Room::Text { item }) if labels && has_label(item) => sides(0.0, trail),
+        (_, Room::Text { .. }) if labels => sides(lead(pad), trail),
         (_, Room::Text { .. }) => sides(pad, pad),
     }
 }

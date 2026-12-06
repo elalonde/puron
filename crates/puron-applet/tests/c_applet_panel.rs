@@ -1875,14 +1875,18 @@ fn c_applet_panel_37() {
 /// The gaps of a horizontal panel with kind labels on, measured on the
 /// content alone.
 struct Gaps {
-    /// From the content's left edge or the box before it to each icon.
-    before_icon: Vec<f32>,
+    /// From the content's left edge to the first icon.
+    first_icon: Vec<f32>,
+    /// From each box to the icon of the next item.
+    box_icon: Vec<f32>,
     /// From each icon to the label after it.
     icon_label: Vec<f32>,
     /// From each label to its box.
     label_box: Vec<f32>,
     /// From each icon with no label to its box.
     icon_box: Vec<f32>,
+    /// From the last element's right edge to the content's right edge.
+    after_last: f32,
 }
 
 /// The gaps of `plan`, laid out in a viewport wide enough for every item
@@ -1893,17 +1897,20 @@ fn gaps(plan: &Plan) -> Gaps {
     let root = bounds(&mut sim, Id::new("root"));
     let r = rects(&mut sim, plan);
     let mut g = Gaps {
-        before_icon: Vec::new(),
+        first_icon: Vec::new(),
+        box_icon: Vec::new(),
         icon_label: Vec::new(),
         label_box: Vec::new(),
         icon_box: Vec::new(),
+        after_last: 0.0,
     };
     let mut end = root.x;
     for (i, e) in plan.elements.iter().enumerate() {
         let gap = r[i].x - end;
         let prev = i.checked_sub(1).map(|p| &plan.elements[p]);
         match (prev, e) {
-            (_, e) if is_icon(e) => g.before_icon.push(gap),
+            (None, e) if is_icon(e) => g.first_icon.push(gap),
+            (Some(p), e) if is_text(p) && is_icon(e) => g.box_icon.push(gap),
             (Some(p), e) if is_icon(p) && is_label(e) => g.icon_label.push(gap),
             (Some(p), e) if is_label(p) && is_text(e) => g.label_box.push(gap),
             (Some(p), e) if is_icon(p) && is_text(e) => g.icon_box.push(gap),
@@ -1911,6 +1918,7 @@ fn gaps(plan: &Plan) -> Gaps {
         }
         end = r[i].x + r[i].width;
     }
+    g.after_last = root.x + root.width - end;
     g
 }
 
@@ -1918,10 +1926,11 @@ fn all_near(values: &[f32], want: f32) -> bool {
     !values.is_empty() && values.iter().all(|v| near(*v, want, 0.5))
 }
 
-/// With kind labels and icons on, at panel sizes XS, M and XL: each icon
-/// starts 9 px after the content's start or the box before it, a label
-/// starts 6 px after its icon, a box 13 px after its label, and the box of
-/// an item with no label 6 px after its icon.
+/// With kind labels and icons on, at panel sizes XS, M and XL: the first
+/// icon starts 9 px after the content's start, each other icon 13 px
+/// after the box before it, a label starts 6 px after its icon, a box
+/// 12 px after its label, and the box of an item with no label 6 px after
+/// its icon. Nothing follows the last box.
 #[test]
 fn c_applet_panel_38() {
     puron_testkit::limit("C-applet.panel-38", LIMIT, || {
@@ -1931,9 +1940,19 @@ fn c_applet_panel_38() {
             let place = place(size.clone(), PanelType::Panel, Orientation::Horizontal);
             let g = gaps(&plan_at(&raw, &pins, &s, &place));
             assert!(
-                all_near(&g.before_icon, 9.0),
-                "{size:?}: before icons {:?}",
-                g.before_icon
+                all_near(&g.first_icon, 9.0),
+                "{size:?}: before the first icon {:?}",
+                g.first_icon
+            );
+            assert!(
+                all_near(&g.box_icon, 13.0),
+                "{size:?}: box to next icon {:?}",
+                g.box_icon
+            );
+            assert!(
+                near(g.after_last, 0.0, 0.5),
+                "{size:?}: after the last box {}",
+                g.after_last
             );
             assert!(
                 all_near(&g.icon_label, 6.0),
@@ -1941,7 +1960,7 @@ fn c_applet_panel_38() {
                 g.icon_label
             );
             assert!(
-                all_near(&g.label_box, 13.0),
+                all_near(&g.label_box, 12.0),
                 "{size:?}: label to box {:?}",
                 g.label_box
             );
@@ -1975,8 +1994,9 @@ fn c_applet_panel_39() {
 }
 
 /// With kind labels on and icons off: the first label starts 4 px after
-/// the content's start, each box 13 px after its label, and each box ends
-/// 8 px before the next item's first element.
+/// the content's start, each box 12 px after its label, each box ends
+/// 13 px before the next item's first element, and the last box ends 4 px
+/// before the content's end.
 #[test]
 fn c_applet_panel_40() {
     puron_testkit::limit("C-applet.panel-40", LIMIT, || {
@@ -1997,14 +2017,17 @@ fn c_applet_panel_40() {
             let gap = r[i].x - (r[i - 1].x + r[i - 1].width);
             let (prev, e) = (&plan.elements[i - 1], &plan.elements[i]);
             if is_label(prev) && is_text(e) {
-                assert!(near(gap, 13.0, 0.5), "label to box {gap} at {i}");
+                assert!(near(gap, 12.0, 0.5), "label to box {gap} at {i}");
                 boxes += 1;
             }
             if is_text(prev) {
-                assert!(near(gap, 8.0, 0.5), "box to next item {gap} at {i}");
+                assert!(near(gap, 13.0, 0.5), "box to next item {gap} at {i}");
             }
         }
         assert_eq!(boxes, 6, "six labels");
+        let last = r[plan.elements.len() - 1];
+        let after = root.x + root.width - (last.x + last.width);
+        assert!(near(after, 4.0, 0.5), "after the last box {after}");
     });
 }
 
@@ -2174,7 +2197,13 @@ fn c_applet_panel_44() {
             let cpu = find(&plan, 0, is_label).expect("CPU label");
             heights.push(r[cpu].height);
             let g = gaps(&plan);
-            all_gaps.push([g.before_icon, g.icon_label, g.label_box, g.icon_box]);
+            all_gaps.push([
+                g.first_icon,
+                g.box_icon,
+                g.icon_label,
+                g.label_box,
+                g.icon_box,
+            ]);
         }
         assert!(heights[0] > heights[1], "CPU label heights {heights:?}");
         for (a, b) in all_gaps[0].iter().zip(&all_gaps[1]) {
