@@ -4,6 +4,13 @@ The notable changes of each Puron release. Versions follow
 [Semantic Versioning](https://semver.org/), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.1] - 2026-12-06
+
+### Changed
+
+- With the labels shown, the panel button leaves more space between each label and its value and between one item and
+  the next, with the icons shown or hidden, so that it matches other COSMIC panel applets.
+
 ## [1.9.0] - 2026-12-01
 
 ### Added
