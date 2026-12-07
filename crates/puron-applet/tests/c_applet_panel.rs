@@ -246,7 +246,7 @@ fn snapshot(sim: &mut Sim, test: &str) -> (Pixels, [u8; 3], [u8; 3]) {
     let mut reader = png::Decoder::new(std::io::BufReader::new(file))
         .read_info()
         .expect("png header");
-    let mut rgba = vec![0; reader.output_buffer_size()];
+    let mut rgba = vec![0; reader.output_buffer_size().expect("png size")];
     let info = reader.next_frame(&mut rgba).expect("png frame");
     assert_eq!(info.color_type, png::ColorType::Rgba);
     // A run with PURON_KEEP_SNAPSHOTS set keeps the snapshot, so that a

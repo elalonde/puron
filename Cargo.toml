@@ -32,9 +32,9 @@ libc = "0.2.191"
 libcosmic = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae", default-features = false }
 cosmic-config = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae" }
 iced_test = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae" }
-# Decodes the PNG snapshots in the GUI tests. Pinned to 0.17.16, the
-# version tiny-skia depends on; iced_test itself uses png 0.18.
-png = "=0.17.16"
+# Decodes the PNG snapshots in the GUI tests. iced_test writes them with
+# png 0.18 too; tiny-skia still takes png 0.17, so both are in the lock.
+png = "=0.18.1"
 # The versions that libcosmic declares; tools/c_i18n_15.sh checks that
 # puron-applet uses no other version.
 i18n-embed = { version = "=0.16.0", features = ["fluent-system"] }

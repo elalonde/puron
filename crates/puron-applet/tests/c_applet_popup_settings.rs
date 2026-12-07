@@ -803,7 +803,7 @@ fn pixels(sim: &mut Sim, tag: &str) -> (u32, u32, Vec<u8>) {
     let mut reader = png::Decoder::new(std::io::BufReader::new(file))
         .read_info()
         .expect("png header");
-    let mut rgba = vec![0; reader.output_buffer_size()];
+    let mut rgba = vec![0; reader.output_buffer_size().expect("png size")];
     let info = reader.next_frame(&mut rgba).expect("png frame");
     assert_eq!(info.color_type, png::ColorType::Rgba);
     let _ = std::fs::remove_dir_all(&dir);

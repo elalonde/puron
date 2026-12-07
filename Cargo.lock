@@ -4102,7 +4102,7 @@ dependencies = [
  "iced_test",
  "libc",
  "libcosmic",
- "png 0.17.16",
+ "png 0.18.1",
  "puron-applet",
  "puron-config",
  "puron-core",
