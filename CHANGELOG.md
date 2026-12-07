@@ -4,6 +4,18 @@ The notable changes of each Puron release. Versions follow
 [Semantic Versioning](https://semver.org/), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.2] - 2026-12-07
+
+### Changed
+
+- Updated dependencies, among them the COSMIC toolkit libcosmic to its newest upstream version, udisks2 0.4 with
+  zbus 6, serde_json 1.0.156 and png 0.18, which the tests use.
+- The udisks2 update removes gettext-rs 0.7.7, whose locale setup could break memory safety (RUSTSEC-2026-0244).
+- The lm-sensors bindings stay at 0.5.1, so that Puron still builds from source on Ubuntu 24.04, whose libsensors is
+  older than the one newer bindings need.
+- The applet's text now uses the font that the COSMIC theme sets, a change of the COSMIC toolkit.
+- The license notices now give the license of the udisks2 library as LGPL-2.0-or-later.
+
 ## [1.9.1] - 2026-12-06
 
 ### Changed

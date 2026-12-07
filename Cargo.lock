@@ -4285,7 +4285,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "puron-applet"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "fluent-syntax",
  "i18n-embed",
@@ -4305,7 +4305,7 @@ dependencies = [
 
 [[package]]
 name = "puron-config"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "cosmic-config 1.0.0 (git+https://github.com/pop-os/libcosmic?rev=93eb5d71aa748795465b2ec2e8f3f2f845c967ae)",
  "puron-core",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "puron-core"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "libc",
  "puron-testkit",
@@ -4324,7 +4324,7 @@ dependencies = [
 
 [[package]]
 name = "puron-engine"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "libc",
  "lm-sensors",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "puron-testkit"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "futures-core",
  "libc",
