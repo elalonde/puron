@@ -29,9 +29,9 @@ futures-core = "0.3.34"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.156"
 libc = "0.2.191"
-libcosmic = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae", default-features = false }
-cosmic-config = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae" }
-iced_test = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae" }
+libcosmic = { git = "https://github.com/pop-os/libcosmic", rev = "93eb5d71aa748795465b2ec2e8f3f2f845c967ae", default-features = false }
+cosmic-config = { git = "https://github.com/pop-os/libcosmic", rev = "93eb5d71aa748795465b2ec2e8f3f2f845c967ae" }
+iced_test = { git = "https://github.com/pop-os/libcosmic", rev = "93eb5d71aa748795465b2ec2e8f3f2f845c967ae" }
 # Decodes the PNG snapshots in the GUI tests. iced_test writes them with
 # png 0.18 too; tiny-skia still takes png 0.17, so both are in the lock.
 png = "=0.18.1"

@@ -25,7 +25,7 @@ exceptions = [
     { crate = "cosmic-config", allow = ["MPL-2.0"] },
     { crate = "cosmic-config-derive", allow = ["MPL-2.0"] },
     { crate = "cosmic-theme", allow = ["MPL-2.0"] },
-    { crate = "cosmic-settings-daemon", allow = ["MPL-2.0"] },
+    { crate = "cosmic-settings-daemon-zbus", allow = ["MPL-2.0"] },
     { crate = "option-ext", allow = ["MPL-2.0"] },
     # LGPL-2.0-or-later: udisks2 only.
     { crate = "udisks2", allow = ["LGPL-2.0-or-later"] },
@@ -41,7 +41,7 @@ exceptions = [
 # ends). When a new commit of the repository changes the file, the hash
 # no longer matches: check the license again and update the entry.
 
-# libcosmic 430f3d48, file LICENSE.
+# libcosmic 93eb5d71, file LICENSE.
 [[licenses.clarify]]
 crate = "cosmic-config"
 expression = "MPL-2.0"
@@ -57,11 +57,11 @@ crate = "cosmic-theme"
 expression = "MPL-2.0"
 license-files = [{ path = "../LICENSE", hash = 0x3b6981e6 }]
 
-# dbus-settings-bindings, file LICENSE.md.
+# cosmic-settings-daemon cbb98533, file LICENSE.
 [[licenses.clarify]]
-crate = "cosmic-settings-daemon"
-expression = "MPL-2.0"
-license-files = [{ path = "../LICENSE.md", hash = 0x0d4a6b51 }]
+crate = "cosmic-settings-config"
+expression = "GPL-3.0-or-later"
+license-files = [{ path = "../LICENSE", hash = 0x63789c9c }]
 
 # iced fork (libcosmic/iced), file LICENSE.
 [[licenses.clarify]]
