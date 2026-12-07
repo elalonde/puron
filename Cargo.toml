@@ -19,7 +19,7 @@ puron-core = { path = "crates/puron-core" }
 puron-engine = { path = "crates/puron-engine" }
 puron-config = { path = "crates/puron-config" }
 puron-testkit = { path = "crates/puron-testkit" }
-lm-sensors = "=0.5.1"
+lm-sensors = "=0.7.0"
 nvml-wrapper = "=0.13.0"
 nvml-wrapper-sys = "=0.10.0"
 udisks2 = "=0.4.0"
