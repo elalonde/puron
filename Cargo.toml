@@ -19,7 +19,10 @@ puron-core = { path = "crates/puron-core" }
 puron-engine = { path = "crates/puron-engine" }
 puron-config = { path = "crates/puron-config" }
 puron-testkit = { path = "crates/puron-testkit" }
-lm-sensors = "=0.7.0"
+# Kept at 0.5.1: the newer releases of these bindings need the libsensors
+# 3.6.2 headers at build time, and Ubuntu 24.04, the oldest system that
+# Puron builds on, has libsensors 3.6.0.
+lm-sensors = "=0.5.1"
 nvml-wrapper = "=0.13.0"
 nvml-wrapper-sys = "=0.10.0"
 udisks2 = "=0.4.0"
