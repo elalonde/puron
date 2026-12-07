@@ -70,7 +70,7 @@ bins=$(grep -E ' \./usr/bin/[^/]+$' "$tmp/contents" | sed 's/.* \.\/usr\/bin\///
 other=$(grep '^Files: usr/bin/' "$doc/copyright" | grep -vx 'Files: usr/bin/puron-applet')
 [ -z "$other" ] || fail "copyright has a paragraph for another binary: $other"
 grep -qE '^License: GPL-3\.0-only( |$)' "$doc/copyright" || fail "copyright names no GPL-3.0-only"
-for l in GPL-3.0-only MPL-2.0 LGPL-2.1 NVIDIA-NVML-notice; do
+for l in GPL-3.0-only MPL-2.0 LGPL-2.0-or-later NVIDIA-NVML-notice; do
     grep -qx "License: $l" "$doc/copyright" || fail "copyright has no $l paragraph"
 done
 tr '\n' ' ' < README.md | grep -q 'GPL-3.0 combined work' || fail "README has no GPL-3.0 statement"

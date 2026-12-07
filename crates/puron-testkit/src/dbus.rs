@@ -48,8 +48,12 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
+use std::future::Future;
+use std::pin::Pin;
+
+use futures_core::Stream;
 use udisks2::zbus;
-use zbus::zvariant::{ObjectPath, Value};
+use zbus::{MessageStream, ObjectPath, Variant};
 
 /// The variable that makes a re-run test binary run the fake. It holds
 /// the bus address and the paths of the script, the log and the control
@@ -254,35 +258,49 @@ pub fn allowed(line: &str) -> bool {
 /// it to see when a name is taken or released.
 pub struct Owners {
     rx: mpsc::Receiver<(String, String, String)>,
-    _conn: zbus::blocking::Connection,
 }
 
 impl Owners {
     /// Opens a connection of its own to `bus` and starts collecting. Only
     /// changes after this call are seen.
+    ///
+    /// zbus has only an asynchronous interface, so the connection lives
+    /// on a thread of its own that runs it through `zbus::block_on`. The
+    /// call returns once that thread has subscribed, so that no change
+    /// made after the return is missed. The thread ends when the bus goes
+    /// away, or at the first change after the `Owners` is dropped.
     pub fn watch(bus: &Bus) -> Owners {
-        let conn = zbus::blocking::connection::Builder::address(bus.address.as_str())
-            .and_then(|b| b.build())
-            .expect("watch connection");
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface("org.freedesktop.DBus")
-            .and_then(|r| r.member("NameOwnerChanged"))
-            .expect("match rule")
-            .build();
-        let it =
-            zbus::blocking::MessageIterator::for_match_rule(rule, &conn, None).expect("subscribe");
+        let address = bus.address.clone();
         let (tx, rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
         std::thread::spawn(move || {
-            for m in it.flatten() {
-                if let Ok(v) = m.body().deserialize::<(String, String, String)>() {
-                    if tx.send(v).is_err() {
-                        return;
+            zbus::block_on(async move {
+                let conn = zbus::connection::Builder::address(address.as_str())
+                    .build()
+                    .await
+                    .expect("watch connection");
+                let rule = zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .interface("org.freedesktop.DBus")
+                    .member("NameOwnerChanged")
+                    .build()
+                    .expect("match rule");
+                let mut signals = MessageStream::for_match_rule(rule, &conn, None)
+                    .await
+                    .expect("subscribe");
+                let _ = ready_tx.send(());
+                while let Some(m) = next(&mut signals).await {
+                    let Ok(m) = m else { continue };
+                    if let Ok(v) = m.body().deserialize::<(String, String, String)>() {
+                        if tx.send(v).is_err() {
+                            return;
+                        }
                     }
                 }
-            }
+            })
         });
-        Owners { rx, _conn: conn }
+        ready_rx.recv().expect("watch started");
+        Owners { rx }
     }
 
     /// The next change not yet returned, waiting at most `wait` for one;
@@ -290,6 +308,13 @@ impl Owners {
     pub fn next(&self, wait: Duration) -> Option<(String, String, String)> {
         self.rx.recv_timeout(wait).ok()
     }
+}
+
+/// The next message of `stream`, or `None` once the connection has ended.
+fn next(
+    stream: &mut MessageStream,
+) -> impl Future<Output = Option<zbus::Result<zbus::Message>>> + '_ {
+    std::future::poll_fn(move |cx| Pin::new(&mut *stream).poll_next(cx))
 }
 
 // ---- The fake service; this code runs in the fake's own process ----
@@ -307,11 +332,11 @@ enum Val {
 }
 
 impl Val {
-    fn value(&self) -> Value<'static> {
+    fn value(&self) -> Variant<'static> {
         match self {
-            Val::S(s) => Value::from(s.clone()),
-            Val::D(d) => Value::from(*d),
-            Val::I(i) => Value::from(*i),
+            Val::S(s) => Variant::from(s.clone()),
+            Val::D(d) => Variant::from(*d),
+            Val::I(i) => Variant::from(*i),
         }
     }
 }
@@ -429,7 +454,7 @@ fn command(script: &mut Script, line: &str) {
     }
 }
 
-type Managed = HashMap<ObjectPath<'static>, HashMap<String, HashMap<String, Value<'static>>>>;
+type Managed = HashMap<ObjectPath<'static>, HashMap<String, HashMap<String, Variant<'static>>>>;
 
 fn managed(script: &Script) -> Managed {
     script
@@ -451,7 +476,9 @@ fn managed(script: &Script) -> Managed {
 
 /// Runs the fake: takes the udisks2 name on the bus at `address`, prints
 /// `ready`, then logs and answers each method call until the connection
-/// ends. A call the script does not cover gets a D-Bus error reply.
+/// ends. A call the script does not cover gets a D-Bus error reply. The
+/// whole loop runs in one `zbus::block_on`, as zbus has only an
+/// asynchronous interface.
 fn serve(address: &str, script: &Path, log: &Path, ctl: &Path) {
     let text = std::fs::read_to_string(script).expect("read script");
     let script: Script = serde_json::from_str(&text).expect("parse script");
@@ -464,96 +491,115 @@ fn serve(address: &str, script: &Path, log: &Path, ctl: &Path) {
         .append(true)
         .open(log)
         .expect("open log");
-    let conn = zbus::blocking::connection::Builder::address(address)
-        .and_then(|b| b.build())
-        .expect("fake connection");
-    // The iterator is made before the name is requested, so that it
-    // already receives a call sent as soon as the name is owned.
-    let calls = zbus::blocking::MessageIterator::from(&conn);
-    let reply: u32 = conn
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "RequestName",
-            // Flag 4 is DO_NOT_QUEUE; reply 1 means the fake is the
-            // primary owner.
-            &(SERVICE, 4u32),
-        )
-        .and_then(|m| m.body().deserialize())
-        .expect("RequestName");
-    assert_eq!(reply, 1, "primary owner");
-    control(state.clone(), ctl);
-    println!("ready");
-    let _ = std::io::stdout().flush();
-    for msg in calls {
-        let Ok(msg) = msg else { break };
-        let h = msg.header();
-        if h.message_type() != zbus::message::Type::MethodCall {
-            continue;
-        }
-        let iface = h.interface().map(|i| i.to_string()).unwrap_or_default();
-        let member = h.member().map(|m| m.to_string()).unwrap_or_default();
-        let path = h.path().map(|p| p.to_string()).unwrap_or_default();
-        let get = (iface == "org.freedesktop.DBus.Properties" && member == "Get")
-            .then(|| msg.body().deserialize::<(String, String)>().ok())
-            .flatten();
-        match &get {
-            Some((i, p)) => writeln!(log, "{iface} {member} {path} {i} {p}"),
-            None => writeln!(log, "{iface} {member} {path}"),
-        }
-        .expect("write log");
-        let _ = log.flush();
-        let mut st = state.lock().unwrap();
-        let r = match (iface.as_str(), member.as_str(), get) {
-            ("org.freedesktop.DBus.ObjectManager", "GetManagedObjects", _) => {
-                if st.script.hang_list {
-                    continue;
-                }
-                conn.reply(&h, &managed(&st.script))
+    zbus::block_on(async move {
+        let conn = zbus::connection::Builder::address(address)
+            .build()
+            .await
+            .expect("fake connection");
+        // The stream is made before the name is requested, so that it
+        // already receives a call sent as soon as the name is owned.
+        let mut calls = MessageStream::from(&conn);
+        let reply: u32 = conn
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "RequestName",
+                // Flag 4 is DO_NOT_QUEUE; reply 1 means the fake is the
+                // primary owner.
+                &(SERVICE, 4u32),
+            )
+            .await
+            .and_then(|m| m.body().deserialize())
+            .expect("RequestName");
+        assert_eq!(reply, 1, "primary owner");
+        control(state.clone(), ctl);
+        println!("ready");
+        let _ = std::io::stdout().flush();
+        while let Some(msg) = next(&mut calls).await {
+            let Ok(msg) = msg else { break };
+            let h = msg.header();
+            if h.message_type() != zbus::message::Type::MethodCall {
+                continue;
             }
-            (_, _, Some((i, p))) => {
-                let mut action = None;
-                if p == "SmartTemperature" {
-                    let n = st.calls.get(&path).copied().unwrap_or(0);
-                    action = st
-                        .script
-                        .faults
-                        .get(&path)
-                        .and_then(|f| f.get(n).cloned().flatten());
-                    st.calls.insert(path.clone(), n + 1);
-                }
-                let value = st
-                    .script
-                    .objects
-                    .iter()
-                    .find(|o| o.path == path)
-                    .and_then(|o| o.interfaces.get(&i))
-                    .and_then(|props| props.get(&p))
-                    .map(Val::value);
-                match (action.as_deref(), value) {
-                    (Some("hang"), _) => continue,
-                    (Some("error"), _) => conn.reply_error(
-                        &h,
-                        "org.freedesktop.UDisks2.Error.Failed",
-                        &"fake failure",
-                    ),
-                    (Some("string"), _) => conn.reply(&h, &Value::from("not a double")),
-                    (_, Some(v)) => conn.reply(&h, &v),
-                    (_, None) => conn.reply_error(
-                        &h,
-                        "org.freedesktop.DBus.Error.UnknownObject",
-                        &"no such object or property",
-                    ),
-                }
+            let iface = h.interface().map(|i| i.to_string()).unwrap_or_default();
+            let member = h.member().map(|m| m.to_string()).unwrap_or_default();
+            let path = h.path().map(|p| p.to_string()).unwrap_or_default();
+            let get = (iface == "org.freedesktop.DBus.Properties" && member == "Get")
+                .then(|| msg.body().deserialize::<(String, String)>().ok())
+                .flatten();
+            match &get {
+                Some((i, p)) => writeln!(log, "{iface} {member} {path} {i} {p}"),
+                None => writeln!(log, "{iface} {member} {path}"),
             }
-            _ => conn.reply_error(
-                &h,
-                "org.freedesktop.DBus.Error.UnknownMethod",
-                &"not offered by the fake",
-            ),
-        };
-        drop(st);
-        let _ = r;
-    }
+            .expect("write log");
+            let _ = log.flush();
+            // The answer is chosen while the state is locked, and sent
+            // after the lock is released, so that the control thread is
+            // never kept waiting on a reply.
+            let answer = {
+                let mut st = state.lock().unwrap();
+                match (iface.as_str(), member.as_str(), get) {
+                    ("org.freedesktop.DBus.ObjectManager", "GetManagedObjects", _) => {
+                        if st.script.hang_list {
+                            continue;
+                        }
+                        Answer::Objects(managed(&st.script))
+                    }
+                    (_, _, Some((i, p))) => {
+                        let mut action = None;
+                        if p == "SmartTemperature" {
+                            let n = st.calls.get(&path).copied().unwrap_or(0);
+                            action = st
+                                .script
+                                .faults
+                                .get(&path)
+                                .and_then(|f| f.get(n).cloned().flatten());
+                            st.calls.insert(path.clone(), n + 1);
+                        }
+                        let value = st
+                            .script
+                            .objects
+                            .iter()
+                            .find(|o| o.path == path)
+                            .and_then(|o| o.interfaces.get(&i))
+                            .and_then(|props| props.get(&p))
+                            .map(Val::value);
+                        match (action.as_deref(), value) {
+                            (Some("hang"), _) => continue,
+                            (Some("error"), _) => Answer::Error(
+                                "org.freedesktop.UDisks2.Error.Failed",
+                                "fake failure",
+                            ),
+                            (Some("string"), _) => Answer::Value(Variant::from("not a double")),
+                            (_, Some(v)) => Answer::Value(v),
+                            (_, None) => Answer::Error(
+                                "org.freedesktop.DBus.Error.UnknownObject",
+                                "no such object or property",
+                            ),
+                        }
+                    }
+                    _ => Answer::Error(
+                        "org.freedesktop.DBus.Error.UnknownMethod",
+                        "not offered by the fake",
+                    ),
+                }
+            };
+            let _ = match answer {
+                Answer::Objects(o) => conn.reply(&h, &o).await,
+                Answer::Value(v) => conn.reply(&h, &v).await,
+                Answer::Error(name, text) => conn.reply_error(&h, name, &text).await,
+            };
+        }
+    });
+}
+
+/// The fake's reply to one method call.
+enum Answer {
+    /// The service's objects, for `GetManagedObjects`.
+    Objects(Managed),
+    /// A property's value.
+    Value(Variant<'static>),
+    /// An error reply: its name and its message.
+    Error(&'static str, &'static str),
 }

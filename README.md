@@ -228,7 +228,7 @@ Puron's one binary, `puron-applet`, links `cosmic-panel-config` and
 `xdg-shell-wrapper-config` (GPL-3.0-only) and is therefore distributed
 as a GPL-3.0 combined work; see `data/licenses/GPL-3.0.txt`. It also
 links the libcosmic crates and `option-ext` (MPL-2.0), `udisks2`
-(LGPL-2.1) and crates under permissive licenses.
+(LGPL-2.0-or-later) and crates under permissive licenses.
 
 The package ships the GPL-3.0 text, `SOURCE-OFFER` and
 `THIRD-PARTY-NOTICES.txt` in `/usr/share/doc/puron/`. The notices file

@@ -27,8 +27,8 @@ exceptions = [
     { crate = "cosmic-theme", allow = ["MPL-2.0"] },
     { crate = "cosmic-settings-daemon", allow = ["MPL-2.0"] },
     { crate = "option-ext", allow = ["MPL-2.0"] },
-    # LGPL-2.1: udisks2 only.
-    { crate = "udisks2", allow = ["LGPL-2.1"] },
+    # LGPL-2.0-or-later: udisks2 only.
+    { crate = "udisks2", allow = ["LGPL-2.0-or-later"] },
     # GPL-3.0-only: cosmic-panel-config and xdg-shell-wrapper-config only.
     { crate = "cosmic-panel-config", allow = ["GPL-3.0-only"] },
     { crate = "xdg-shell-wrapper-config", allow = ["GPL-3.0-only"] },

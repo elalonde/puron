@@ -13,11 +13,11 @@ License: MIT
 Files: usr/bin/puron-applet
 Copyright: 2026 Eric Lalonde, and the authors of the Rust crates the binary is
  built from (see THIRD-PARTY-NOTICES.txt)
-License: GPL-3.0-only and MPL-2.0 and LGPL-2.1 and NVIDIA-NVML-notice
+License: GPL-3.0-only and MPL-2.0 and LGPL-2.0-or-later and NVIDIA-NVML-notice
 Comment: Puron's source files are under MIT terms. This binary links
  cosmic-panel-config and xdg-shell-wrapper-config (GPL-3.0-only) and is
  therefore distributed as a GPL-3.0 combined work. It also links the
- libcosmic crates and option-ext (MPL-2.0), udisks2 (LGPL-2.1), crates
+ libcosmic crates and option-ext (MPL-2.0), udisks2 (LGPL-2.0-or-later), crates
  under MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, BSL-1.0, CC0-1.0, ISC,
  MIT-0, Unicode-3.0, Unlicense or Zlib terms, and bindings generated from
  NVIDIA's NVML header.
@@ -56,12 +56,13 @@ License: MPL-2.0
  .
  On Debian systems the full text is in /usr/share/common-licenses/MPL-2.0.
 
-License: LGPL-2.1
- The udisks2 crate is under the terms of the GNU Lesser General Public
- License, version 2.1. The source offer above holds what is needed to
- relink the binary against a changed copy of it.
+License: LGPL-2.0-or-later
+ The udisks2 crate is under the terms of the GNU Library General Public
+ License, version 2, or (at your option) any later version. The source
+ offer above holds what is needed to relink the binary against a changed
+ copy of it.
  .
- On Debian systems the full text is in /usr/share/common-licenses/LGPL-2.1.
+ On Debian systems the full text is in /usr/share/common-licenses/LGPL-2.
 
 License: NVIDIA-NVML-notice
  Copyright 1993-2025 NVIDIA Corporation.  All rights reserved.

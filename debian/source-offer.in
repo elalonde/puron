@@ -8,5 +8,5 @@ asset puron-@VERSION@-source.tar.xz of the tag v@VERSION@:
 
 The archive builds offline with cargo build --offline --locked --release.
 This offer serves the GPL-3.0 terms of puron-applet, the relinking terms
-of the LGPL-2.1 udisks2 crate and the MPL-2.0 terms of the libcosmic
+of the LGPL-2.0-or-later udisks2 crate and the MPL-2.0 terms of the libcosmic
 crates.

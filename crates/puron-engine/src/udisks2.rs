@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use puron_core::rows::{Kind, Provider, RawReading};
 use udisks2::zbus;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{DBusError, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::diag::{self, udisks2 as ev};
 use crate::registry::{ReadOutcome, Source, StartOutcome};
@@ -94,7 +94,6 @@ impl Udisks2 {
             Bus::System => zbus::connection::Builder::system(),
             Bus::Address(a) => zbus::connection::Builder::address(a.as_str()),
         }
-        .map_err(Some)?
         .method_timeout(self.limit);
         match zbus::block_on(Within::new(self.limit, builder.build())) {
             Some(r) => r.map_err(Some),
@@ -191,7 +190,7 @@ impl<F: Future> Future for Within<F> {
     }
 }
 
-type Interfaces = HashMap<String, HashMap<String, OwnedValue>>;
+type Interfaces = HashMap<String, HashMap<String, OwnedVariant>>;
 type Managed = HashMap<OwnedObjectPath, Interfaces>;
 
 /// The drives to keep from the listing of the service's objects: those
@@ -214,7 +213,7 @@ fn drives(objects: Managed) -> Vec<Drive> {
             continue;
         }
         match drive.get("Model").map(|v| &**v) {
-            Some(Value::Str(s)) => out.push(Drive {
+            Some(Variant::Str(s)) => out.push(Drive {
                 model: s.as_str().to_string(),
                 path,
             }),
@@ -252,6 +251,12 @@ impl Reason {
             Reason::Call(zbus::Error::MethodError(name, text, _)) => {
                 format!("{name}: {}", text.as_deref().unwrap_or_default())
             }
+            // An error reply whose name is one of the standard
+            // org.freedesktop.DBus.Error names arrives in this form; it
+            // gets the same "name: message" text as any other error reply.
+            Reason::Call(zbus::Error::FDO(e)) => {
+                format!("{}: {}", e.name(), e.description().unwrap_or_default())
+            }
             Reason::Call(zbus::Error::InputOutput(e)) => e.to_string(),
             Reason::Call(e) | Reason::Body(e) => e.to_string(),
             Reason::NotDouble => "not a double".to_string(),
@@ -280,12 +285,12 @@ fn temperature(conn: &zbus::Connection, path: &str) -> Result<f64, Fault> {
         }
         Err(_) => return Err(Fault::Lost),
     };
-    let value: OwnedValue = msg
+    let value: OwnedVariant = msg
         .body()
         .deserialize()
         .map_err(|e| Fault::Drive(Reason::Body(e)))?;
     match &*value {
-        Value::F64(k) => Ok(*k),
+        Variant::F64(k) => Ok(*k),
         _ => Err(Fault::Drive(Reason::NotDouble)),
     }
 }
@@ -414,18 +419,25 @@ mod tests {
         });
     }
 
-    // `Reason::text` gives "name: message" for an error reply and a fixed
-    // text for a value that is not a double.
+    // `Reason::text` gives "name: message" for an error reply, whether its
+    // name is a service's own or a standard D-Bus one, and a fixed text
+    // for a value that is not a double.
     #[test]
     fn reason_texts() {
         puron_testkit::limit("reason_texts", 2, || {
             let name = zbus::names::OwnedErrorName::try_from("org.example.Error").unwrap();
             let call = zbus::message::Message::method_call("/", "M")
-                .unwrap()
                 .build(&())
                 .unwrap();
             let e = zbus::Error::MethodError(name, Some("no data".into()), call);
             assert_eq!(Reason::Call(e).text(), "org.example.Error: no data");
+            let e = zbus::Error::FDO(Box::new(zbus::fdo::Error::UnknownObject(
+                "no such drive".into(),
+            )));
+            assert_eq!(
+                Reason::Call(e).text(),
+                "org.freedesktop.DBus.Error.UnknownObject: no such drive"
+            );
             assert_eq!(Reason::NotDouble.text(), "not a double");
         });
     }

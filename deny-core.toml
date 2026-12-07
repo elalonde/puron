@@ -27,6 +27,6 @@ exceptions = [
     { crate = "cosmic-theme", allow = ["MPL-2.0"] },
     { crate = "cosmic-settings-daemon", allow = ["MPL-2.0"] },
     { crate = "option-ext", allow = ["MPL-2.0"] },
-    # LGPL-2.1: udisks2 only.
-    { crate = "udisks2", allow = ["LGPL-2.1"] },
+    # LGPL-2.0-or-later: udisks2 only.
+    { crate = "udisks2", allow = ["LGPL-2.0-or-later"] },
 ]
